@@ -1,0 +1,23 @@
+---
+# Calico node-IP override, applied via rke2-calico's documented HelmChartConfig
+# valuesContent mechanism (values are deep-merged over the chart defaults).
+#
+# The chart default leaves nodeAddressAutodetectionV4 empty; because the
+# rke2 cluster sets global.clusterCIDRv4, the chart then injects
+# `firstFound: true`, which scans the whole interface list and picks the mgmt
+# NIC (the slirp NAT 10.0.2.15/24) first. calico-node then locks in the mgmt
+# address and dies with "conflicting node detected: IPv4 address conflict"
+# (the mgmt NIC is shared by both VMs). Pinning to the Kubernetes-reported
+# node InternalIP fixes the autodetection without depending on interface
+# names.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-calico
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    installation:
+      calicoNetwork:
+        nodeAddressAutodetectionV4:
+          kubernetes: NodeInternalIP

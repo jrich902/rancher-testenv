@@ -1,0 +1,22 @@
+# Runs ansible-lint over the vendored rke2-ansible tree.
+#
+# The hook is local (language: system) so it runs the ansible-lint you
+# already installed (`pip3 install --user ansible-lint`) — it does not
+# download anything. Both ansible-lint and pre-commit must be importable
+# from your PATH (see README → "Linting & git workflow").
+#
+# It runs only when staged files touch rke2-ansible/ (pass_filenames is
+# false on purpose: the linter scans the directory, not the patch).
+#
+# To bypass once: `git commit --no-verify`.
+
+repos:
+  - repo: local
+    hooks:
+      - id: ansible-lint
+        name: ansible-lint (rke2-ansible/)
+        entry: bash -c 'cd rke2-ansible && ansible-lint .'
+        language: system
+        pass_filenames: false
+        files: ^rke2-ansible/
+        stages: [pre-commit]
