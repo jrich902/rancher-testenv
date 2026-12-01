@@ -223,8 +223,9 @@ team, and the same check CI will run.
 One-time setup (per clone):
 
 ```bash
-pip3 install --user --break-system-packages ansible-lint pre-commit
-export PATH="$HOME/.local/bin:$PATH"   # make the two tools resolvable
+uv tool install ansible-lint              # uv installs an isolated env per tool
+uv tool install pre-commit
+export PATH="$HOME/.local/bin:$PATH"     # make the two tools resolvable
 pre-commit install                      # installs the .git/hooks/pre-commit hook
 ```
 
@@ -234,8 +235,10 @@ What the hook does:
   `rke2-ansible/` (with that directory's own `.ansible-lint` config).
 - It only fires when staged files touch `rke2-ansible/` — plain docs or
   scripts-only commits don't pay the lint cost.
-- It fails the commit when lint fails (0 failures required, 63 pre-existing
-  `var-naming` warnings are tolerated by the vendored `.ansible-lint`).
+- It fails the commit when lint fails (0 failures required; the vendored
+  `.ansible-lint` also skips the 63 pre-existing warnings the upstream
+  tree triggers — `var-naming[no-role-prefix]` and `ignore-errors` — so
+  the check is at 0 warnings too).
 - `git commit --no-verify` bypasses it when you really mean to.
 
 Manual checks (identical to the hook):

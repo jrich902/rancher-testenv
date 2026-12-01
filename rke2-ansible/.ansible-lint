@@ -10,3 +10,8 @@ warn_list:
 skip_list:
   - experimental
   - yaml[line-length]
+  # Vendored upstream files don't pin a role-name prefix on task vars
+  # (60 warnings) and use ignore_errors on the troubleshooting debug tasks
+  # (3 warnings). Tolerate those in config instead of churning the tree.
+  - var-naming[no-role-prefix]
+  - ignore-errors

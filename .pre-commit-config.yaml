@@ -1,7 +1,7 @@
 # Runs ansible-lint over the vendored rke2-ansible tree.
 #
 # The hook is local (language: system) so it runs the ansible-lint you
-# already installed (`pip3 install --user ansible-lint`) — it does not
+# already installed (`uv tool install ansible-lint`) — it does not
 # download anything. Both ansible-lint and pre-commit must be importable
 # from your PATH (see README → "Linting & git workflow").
 #
