@@ -30,7 +30,7 @@ variable "nexus_ip" {
 
 variable "image_id" {
   description = <<-EOT
-    ID of the production cloud image (e.g. the Ubuntu 26.04 cloud image that
+    ID of the production cloud image (e.g. the Ubuntu 24.04 cloud image that
     the QEMU lab pins). Required for a real apply; the empty default exists
     so `terraform validate` works without real credentials.
   EOT

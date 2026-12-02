@@ -1,11 +1,16 @@
-# Nexus + OpenStack — production-shape mock
+# Nexus + OpenStack — production-shape mock (Ubuntu 24.04 variant)
 
-This directory is a **mock of the production deployment shape**. The local
-lab is QEMU (see the top-level `README.md`); nothing here is applied locally.
-It exists so the production intent is preserved and reviewable with
-`terraform validate` / `terraform fmt`, and so a real apply against an
-OpenStack cloud only needs `image_id`, `flavor_id` and the key pair to be
-supplied.
+This directory is the **Ubuntu 24.04 variant** of the production-shape mock.
+The local lab is QEMU (see the top-level `README.md`); nothing here is
+applied locally. It exists so the production intent is preserved and
+reviewable with `terraform validate` / `terraform fmt`, and so a real apply
+against an OpenStack cloud only needs `image_id`, `flavor_id` and the key
+pair to be supplied.
+
+> **Debian 12?** The sibling `terraform/debian/` directory carries the
+> Debian 12 (bookworm) variant — same resources, same statics, with the
+> image help re-pointed at the Debian 12 generic cloud image. It is
+> selected by `make terraform-validate DISTRO=debian`.
 
 ## What it models
 

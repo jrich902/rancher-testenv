@@ -1,0 +1,15 @@
+---
+# Debian 12 (bookworm) variant of the RKE2 play.
+#
+# This imports the vendored rke2-ansible playbook unchanged, and deliberately
+# adds nothing of its own: the vendored role is distro-agnostic (it branches
+# on ansible_facts['os_family'] and uses apt for the Debian-family image), so
+# no per-distro playbook is required for RKE2 itself.
+#
+# The Debian 12 differences live elsewhere and are selected by the DISTRO=
+# variable (see scripts/common.sh): the base image, the guest user
+# ("debian"), the gecos/hostname metadata, the seed, the inventory
+# ansible_user, and the SSH user. The Makefile picks this playbook (and the
+# terraform/debian/ plan) when DISTRO=debian is set.
+- name: RKE2 play (Debian 12)
+  import_playbook: ./playbooks/install.yml

@@ -11,7 +11,15 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-command -v qemu-system-x86_64 >/dev/null || { echo "qemu-system-x86_64 not found — install qemu-system-x86"; exit 1; }
+command -v qemu-system-x86_64 >/dev/null || { echo "qemu-system-x86_64 not found — install $([ "$HOST_OS" = macos ] && echo "qemu (brew install qemu)" || echo "qemu-system-x86")"; exit 1; }
+
+if [ "$HOST_OS" = "macos" ]; then
+  cat >&2 <<'MSG'
+NOTE: macOS has no KVM — expect slow TCG software emulation. Long first boots are normal.
+  The cloud image is x86_64 (no arm64 variant is wired up); consider UTM or Lima
+  if throughput matters. That is a host-side choice — the guest tooling is unchanged.
+MSG
+fi
 
 mkdir -p "$LOGS_DIR" "$RUN_DIR"
 
@@ -76,6 +84,6 @@ launch_vm server rke2-server "$SERVER_IP" "$SERVER_MAC" "$SERVER_MGMT_MAC" "$SER
 launch_vm agent rke2-agent "$AGENT_IP" "$AGENT_MAC" "$AGENT_MGMT_MAC" "$AGENT_SSH_PORT" agent "$VM_CPUS" "$VM_MEMORY"
 
 echo "VMs up. SSH via:"
-echo "  server: ssh -i ~/.ssh/id_ed25519 -p ${SERVER_SSH_PORT} ubuntu@127.0.0.1"
-echo "  agent:  ssh -i ~/.ssh/id_ed25519 -p ${AGENT_SSH_PORT} ubuntu@127.0.0.1"
-echo "  nexus:  ssh -i ~/.ssh/id_ed25519 -p ${NEXUS_SSH_PORT} ubuntu@127.0.0.1"
+echo "  server: ssh -i ~/.ssh/id_ed25519 -p ${SERVER_SSH_PORT} ${DEFAULT_USER}@127.0.0.1"
+echo "  agent:  ssh -i ~/.ssh/id_ed25519 -p ${AGENT_SSH_PORT} ${DEFAULT_USER}@127.0.0.1"
+echo "  nexus:  ssh -i ~/.ssh/id_ed25519 -p ${NEXUS_SSH_PORT} ${DEFAULT_USER}@127.0.0.1"

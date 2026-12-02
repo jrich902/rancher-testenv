@@ -43,7 +43,7 @@ if [ "$VARIANT" = "nexus" ]; then
   NEXUS_IMAGE="sonatype/nexus3:3.98.3@sha256:29abd49cd52d9984b452a0ddf02d61ea3f36504886ee851b2fecfbbed6bde03d"
   RUNCMD+=(
     "apt-get update"
-    "DEBIAN_FRONTEND=noninteractive apt-get install -y curl docker.io"
+    "DEBIAN_FRONTEND=noninteractive apt-get install -y curl jq docker.io"
     "systemctl enable docker"
     "docker rm -f nexus 2>/dev/null || true"
     "docker pull ${NEXUS_IMAGE}"
@@ -65,6 +65,8 @@ set -euo pipefail
 
 NEXUS_URL="http://127.0.0.1:8081"
 AUTH="admin:__NEXUS_ADMIN_PASSWORD__"
+# Exported so the retry helper can pass them to a child bash -c shell.
+export NEXUS_URL AUTH
 
 echo "waiting for the Nexus API (up to 10 min) ..."
 ready=0
@@ -82,15 +84,72 @@ if [ "$ready" -ne 1 ]; then
   echo "ERROR: Nexus API never became ready" >&2
   exit 1
 fi
-echo "Nexus API is up; accepting the EULA, then bootstrapping repositories"
+echo "Nexus API is up; enabling anonymous access and the Bearer Token realm, then accepting the EULA"
+
+# Anonymous access must be enabled for containerd/pull clients that connect
+# unauthenticated (the RKE2 playbooks pull containerd images and the raw
+# tarball proxy with no credentials). Without it, every proxy repository
+# answers 401 Unauthorized to unauthenticated requests.
+#
+# NB: the realm name is the local authorizing realm (NexusAuthorizingRealm);
+# do not change the anonymous user's realm.
+#
+# Both PUTs below go through retry_get/put_with_retry: a fresh Nexus can
+# rate-limit (HTTP 429) the admin user for a minute or so, and the callers
+# (kubectl/containerd pulls) are not retry-aware enough to absorb that.
+retry_put() {
+  local desc="$1" url="$2" data="$3" status=""
+  for attempt in 1 2 3 4 5 6; do
+    status=$(curl -s -m 30 -u "$AUTH" -H "Content-Type: application/json" -X PUT \
+      -d "$data" -o /dev/null -w "%{http_code}" "$url") || true
+    if [ "$status" = "200" ] || [ "$status" = "204" ]; then
+      echo "${desc} (HTTP ${status})"
+      return 0
+    fi
+    echo "${desc}: HTTP ${status} (attempt ${attempt}/6); retrying in 20s ..."
+    sleep 20
+  done
+  echo "ERROR: ${desc} failed after 6 attempts (last HTTP ${status})" >&2
+  return 1
+}
+
+retry_admin() {
+  local desc="$1"; shift
+  for attempt in 1 2 3 4 5 6; do
+    if "$@"; then
+      return 0
+    fi
+    echo "${desc}: attempt ${attempt}/6 failed; retrying in 20s ..."
+    sleep 20
+  done
+  echo "ERROR: ${desc} failed after 6 attempts" >&2
+  return 1
+}
+
+retry_put "anonymous access enabled" \
+  "$NEXUS_URL/service/rest/v1/security/anonymous" \
+  '{"enabled":true,"userId":"anonymous","realmName":"NexusAuthorizingRealm"}'
+
+# Docker pulls through the docker-proxy repository additionally need the
+# Docker Bearer Token Realm active (this is what serves the Docker v2 API
+# token endpoint). Keep the default auth realm in the list; the anonymous
+# realm needs no per-repository grants, since the containerd pulls rely on
+# the global anonymous access above.
+retry_put "realms activated" \
+  "$NEXUS_URL/service/rest/v1/security/realms/active" \
+  '["NexusAuthenticatingRealm","DockerToken"]'
 
 # EULA must be accepted before any content flows (downloads/uploads).
 # Nexus demands the exact disclaimer text back with accepted flipped to
-# true (sending only {"accepted": true} fails with a 500). jq is preinstalled
-# on the cloud image.
-curl -fsS -m 15 -u "$AUTH" "$NEXUS_URL/service/rest/v1/system/eula" | jq '.accepted = true' \
-  | curl -fsS -m 30 -u "$AUTH" -H "Content-Type: application/json" -X POST -d @- \
-    "$NEXUS_URL/service/rest/v1/system/eula" -o /dev/null -w "EULA accepted (HTTP %{http_code})\n"
+# true (sending only {"accepted": true} fails with a 500). jq is installed
+# by the bootstrap runcmd above. Wrapped in retry_admin because the admin
+# user can be rate-limited (HTTP 429) by a fresh Nexus right after boot.
+retry_admin "EULA accepted" bash -c '
+  set -euo pipefail
+  curl -fsS -m 15 -u "$AUTH" "$NEXUS_URL/service/rest/v1/system/eula" | jq .accepted=true \
+    | curl -fsS -m 30 -u "$AUTH" -H "Content-Type: application/json" -X POST -d @- \
+      "$NEXUS_URL/service/rest/v1/system/eula" -o /dev/null'
+echo "EULA accepted"
 
 # Repositories. docker-proxy is the containerd mirror (see templates/
 # registries.yaml); rke2-tarball-proxy serves the pinned RKE2 tarball to
@@ -107,7 +166,7 @@ create_docker_proxy() {
   fi
   curl -fsS -m 30 -u "$AUTH" -H "Content-Type: application/json" -H "Accept: application/json" \
     -X POST -d '{"name":"__DOCKER_PROXY_REPO_NAME__","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":false},"docker":{"forceBasicAuth":false,"v1Enabled":false},"dockerProxy":{"indexType":"HUB"},"proxy":{"remoteUrl":"https://registry-1.docker.io","contentMaxAge":60,"metadataMaxAge":60},"negativeCache":{"enabled":false,"timeToLive":1},"httpClient":{}}' \
-    "$NEXUS_URL/service/rest/v1/repositories/docker/proxy" >/dev/null
+    "$NEXUS_URL/service/rest/v1/repositories/docker/proxy" >/dev/null || return 1
   echo "created repository: ${name}"
 }
 
@@ -119,12 +178,12 @@ create_raw_proxy() {
   fi
   curl -fsS -m 30 -u "$AUTH" -H "Content-Type: application/json" -H "Accept: application/json" \
     -X POST -d '{"name":"__RAW_PROXY_REPO_NAME__","online":true,"storage":{"blobStoreName":"default","strictContentTypeValidation":false},"proxy":{"remoteUrl":"__RAW_PROXY_REMOTE_URL__","contentMaxAge":60,"metadataMaxAge":60},"negativeCache":{"enabled":false,"timeToLive":1},"httpClient":{},"raw":{"contentDisposition":"INLINE"}}' \
-    "$NEXUS_URL/service/rest/v1/repositories/raw/proxy" >/dev/null
+    "$NEXUS_URL/service/rest/v1/repositories/raw/proxy" >/dev/null || return 1
   echo "created repository: ${name}"
 }
 
-create_docker_proxy
-create_raw_proxy
+retry_admin "docker-proxy repository created" create_docker_proxy
+retry_admin "rke2-tarball-proxy repository created" create_raw_proxy
 
 echo "Nexus bootstrap complete."
 BOOTSTRAP_EOF
@@ -158,11 +217,11 @@ WRITE_FILES_EOF
 chpasswd:
   expire: false
   users:
-    - name: ubuntu
-      password: ubuntu
+    - name: ${DEFAULT_USER}
+      password: ${DEFAULT_USER}
 users:
-  - name: ubuntu
-    gecos: Ubuntu
+  - name: ${DEFAULT_USER}
+    gecos: ${USER_GECOS}
     shell: /bin/bash
     sudo: ALL=(ALL) NOPASSWD:ALL
     ssh_authorized_keys:

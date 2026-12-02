@@ -26,8 +26,8 @@ fi
 
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PreferredAuthentications=publickey,keyboard-interactive -o KbdInteractiveAuthentication=no"
-SERVER_SSH="ssh $SSH_OPTS -p ${SERVER_SSH_PORT} ubuntu@127.0.0.1"
-AGENT_SSH="ssh $SSH_OPTS -p ${AGENT_SSH_PORT} ubuntu@127.0.0.1"
+SERVER_SSH="ssh $SSH_OPTS -p ${SERVER_SSH_PORT} ${DEFAULT_USER}@127.0.0.1"
+AGENT_SSH="ssh $SSH_OPTS -p ${AGENT_SSH_PORT} ${DEFAULT_USER}@127.0.0.1"
 
 # Drop any stale tab from a previous run.
 for wid in $(tmux list-windows -t "$SESSION" -F '#{window_index} #{window_name}' 2>/dev/null | awk -v n="$WIN_NAME" '$2 == n { print $1 }'); do

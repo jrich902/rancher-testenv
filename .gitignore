@@ -18,4 +18,13 @@ __pycache__/
 .mypy_cache/
 
 # Terraform local provider cache is machine-local state.
-terraform/.terraform/
+**/.terraform/
+
+# AI-agent / assistant artifacts (kept on disk, hidden from git)
+CLAUDE.md
+AGENTS.md
+opencode.json
+.claude/
+.opencode/
+.agents/
+.cursor/

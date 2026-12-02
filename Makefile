@@ -1,23 +1,57 @@
-# Rancher RKE2 lab cluster on QEMU (Ubuntu 24.04 cloud image), backed by a
-# third VM running Nexus 3 as the shared repository manager for the cluster
-# (containerd pulls + the pinned RKE2 tarball both flow through it).
+# Rancher RKE2 lab cluster on QEMU, backed by a third VM running Nexus 3 as
+# the shared repository manager for the cluster (containerd pulls + the
+# pinned RKE2 tarball both flow through it).
 #
-# Requires the root toolchain install first:
-#   make install-root      # sudo, interactive password
+# Two distro variants are available — DISTRO=ubuntu (the default) and
+# DISTRO=debian — for Ubuntu 24.04 and Debian 12 respectively. The seed,
+# disks, inventory, base image, SSH user and guest user all follow DISTRO,
+# so a single make invocation builds either variant:
+#   make vm-bootstrap DISTRO=debian
+#   make vm-start DISTRO=debian
+#   make converge DISTRO=debian
+# (see scripts/common.sh for the exact constants)
+#
+# Requires the host toolchain install first:
+#   make install-root      # Linux: sudo, interactive password; macOS: regular user
+#   make download-base     # fetch the distro base image (checksum-verified)
 #   make seed disks        # one-shot per-VM setup
 #
 # Common workflows:
 #   make vm-start   → bring the cluster up (headless)
 #   make ssh-server → open a shell in the server VM
-#   make converge   → run the RKE2 playbook (site.yml)
+#   make converge   → run the RKE2 playbook (site.yml or site-debian12.yml)
 #   make check      → serverspec state checks against all three VMs
 #   make lint       → ansible-lint over the vendored rke2-ansible tree
 #   make terraform-validate → validate the production-shape mock (no apply)
 #   make vm-stop    → stop the VMs
 #   make vm-teardown → stop + wipe everything (keeps the base image)
+#
+# Host OS: scripts/common.sh detects the host (HOST_OS env override, or
+# `uname -s`) and picks the host-side toolchain family:
+#   Linux (host)  — apt toolchain, run as root (sudo)
+#   macOS (host)  — Homebrew toolchain, run as your regular user
+# Guest-side apt inside the VMs is unchanged in both cases.
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
+
+# Host OS for the install-root dispatch (mirrors scripts/common.sh).
+HOST_OS := $(shell bash -c '. scripts/common.sh && printf $$HOST_OS')
+
+# Distro selection. scripts/common.sh resolves the per-distro constants
+# (base image, guest user, gecos) from this; the Makefile mirrors the
+# selection for its own needs (guest user in ssh targets, playbook and
+# Terraform plan selection). Keep the two in sync.
+DISTRO ?= ubuntu
+export DISTRO
+
+# Guest user for the selected distro (kept in sync with scripts/common.sh).
+GUEST_USER := $(if $(filter debian,$(DISTRO)),debian,ubuntu)
+export DEFAULT_USER := $(GUEST_USER)
+
+# Playbook + Terraform plan for the selected distro.
+PLAYBOOK := $(if $(filter debian,$(DISTRO)),site-debian12.yml,site.yml)
+TERRAFORM_DIR := $(if $(filter debian,$(DISTRO)),terraform/debian,terraform)
 
 RKE2_DIR      := rke2-ansible
 INVENTORY     := inventory/hosts.yml
@@ -34,12 +68,25 @@ help: ## list targets
 	@printf '\n\033[1mTargets:\033[0m\n'
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@printf '\nUse: make <target>   (e.g. make vm-start)\n'
+	@printf '\nDistro variant:  make <target> DISTRO=ubuntu|debian   (default: ubuntu)\n'
+	@printf '  Ubuntu 24.04 (default): base image ubuntu-24.04-server-cloudimg-amd64.img, guest user "ubuntu"\n'
+	@printf '  Debian 12:            base image debian-12-generic-amd64.qcow2, guest user "debian"\n'
+	@printf '\nHost OS:         host toolchain detected by scripts/common.sh (HOST_OS env override,\n'
+	@printf '                or `uname`) — Linux: apt via sudo.  macOS: Homebrew, regular user.\n'
 
 ## ---------- setup ----------
 
+.PHONY: download-base
+download-base: ## download + checksum-verify the distro-selected base image
+	bash scripts/download-base.sh
+
 .PHONY: install-root
-install-root: ## install root toolchain (sudo; interactive password)
+install-root: ## install host toolchain (sudo on Linux; regular user on macOS)
+ifeq ($(HOST_OS),macos)
+	bash scripts/install-as-root.sh
+else
 	sudo bash scripts/install-as-root.sh
+endif
 
 .PHONY: preflight
 preflight: ## run preflight checks (tools, base image, ports, disk)
@@ -52,7 +99,7 @@ seed: ## build per-VM cloud-init seed ISOs
 	bash scripts/generate-seed.sh agent  rke2-agent 192.168.123.11 52:54:00:aa:bb:11 52:54:00:99:01:11
 
 .PHONY: disks
-disks: ## create per-VM qcow2 disks (idempotent)
+disks: download-base ## create per-VM qcow2 disks (idempotent)
 	bash scripts/create-disks.sh
 
 .PHONY: inventory
@@ -89,18 +136,18 @@ vm-teardown-wipe-base: ## same + also wipe the downloaded base image
 
 .PHONY: ssh-server
 ssh-server: ## shell into the server VM
-	ssh $(SSH_OPTS) -p $(SERVER_PORT) ubuntu@127.0.0.1
+	ssh $(SSH_OPTS) -p $(SERVER_PORT) $(GUEST_USER)@127.0.0.1
 
 .PHONY: ssh-agent
 ssh-agent: ## shell into the agent VM
-	ssh $(SSH_OPTS) -p $(AGENT_PORT) ubuntu@127.0.0.1
+	ssh $(SSH_OPTS) -p $(AGENT_PORT) $(GUEST_USER)@127.0.0.1
 
 .PHONY: ssh-nexus
 ssh-nexus: ## shell into the nexus VM
-	ssh $(SSH_OPTS) -p $(NEXUS_SSH_PORT) ubuntu@127.0.0.1
+	ssh $(SSH_OPTS) -p $(NEXUS_SSH_PORT) $(GUEST_USER)@127.0.0.1
 
 .PHONY: kubectl-setup
-kubectl-setup: ## set up kubectl for the ubuntu user (server VM)
+kubectl-setup: ## set up kubectl for the guest user (server VM)
 	bash scripts/setup-kubectl.sh
 
 ## ---------- lint & git ----------
@@ -115,19 +162,19 @@ pre-commit: ## run every pre-commit hook against the whole repo (what the commit
 
 .PHONY: terraform-validate
 terraform-validate: ## validate the production-shape mock (init + validate + fmt, offline-safe except for the init download)
-	cd terraform && terraform init -backend=false -input=false \
+	cd $(TERRAFORM_DIR) && terraform init -backend=false -input=false \
 		&& terraform validate \
 		&& terraform fmt -check -recursive -diff
 
 ## ---------- automation ----------
 
 .PHONY: converge
-converge: inventory disks ## run the RKE2 playbook (site.yml) against the cluster
-	cd $(RKE2_DIR) && ansible-playbook -i $(CURDIR)/$(INVENTORY) site.yml -b $(EXTRA_ARGS) && bash $(CURDIR)/scripts/setup-kubectl.sh
+converge: inventory disks ## run the RKE2 playbook (site.yml, site-debian12.yml — DISTRO-selected) against the cluster
+	cd $(RKE2_DIR) && ansible-playbook -i $(CURDIR)/$(INVENTORY) $(PLAYBOOK) -b $(EXTRA_ARGS) && bash $(CURDIR)/scripts/setup-kubectl.sh
 
 .PHONY: converge-tags
 converge-tags: inventory disks ## converge with tags, e.g. make converge-tags EXTRA_ARGS="--tags cis"
-	cd $(RKE2_DIR) && ansible-playbook -i $(CURDIR)/$(INVENTORY) site.yml -b $(EXTRA_ARGS) && bash $(CURDIR)/scripts/setup-kubectl.sh
+	cd $(RKE2_DIR) && ansible-playbook -i $(CURDIR)/$(INVENTORY) $(PLAYBOOK) -b $(EXTRA_ARGS) && bash $(CURDIR)/scripts/setup-kubectl.sh
 
 .PHONY: deps
 deps: ## install the vendored serverspec gems (first-time setup)
@@ -141,7 +188,7 @@ check: deps ## run Serverspec state checks (all three VMs)
 
 .PHONY: verify
 verify: ## confirm kubectl works from the server VM (root)
-	ssh $(SSH_OPTS) -p $(SERVER_PORT) ubuntu@127.0.0.1 "sudo cat /var/lib/rancher/rke2/server/node-token 2>/dev/null; sudo /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml get nodes -o wide; echo \\====; sudo /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml get nodes -L kubernetes.io/hostname"
+	ssh $(SSH_OPTS) -p $(SERVER_PORT) $(GUEST_USER)@127.0.0.1 "sudo cat /var/lib/rancher/rke2/server/node-token 2>/dev/null; sudo /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml get nodes -o wide; echo \\====; sudo /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml get nodes -L kubernetes.io/hostname"
 
 ## ---------- tmux lab tool ----------
 

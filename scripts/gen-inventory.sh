@@ -31,7 +31,7 @@ rke2_cluster:
         rke2-server:
           ansible_host: 127.0.0.1
           ansible_port: ${SERVER_SSH_PORT}
-          ansible_user: ubuntu
+          ansible_user: ${DEFAULT_USER}
           ansible_ssh_private_key_file: ${SSH_KEY}
           ansible_ssh_extra_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
     rke2_agents:
@@ -39,7 +39,7 @@ rke2_cluster:
         rke2-agent:
           ansible_host: 127.0.0.1
           ansible_port: ${AGENT_SSH_PORT}
-          ansible_user: ubuntu
+          ansible_user: ${DEFAULT_USER}
           ansible_ssh_private_key_file: ${SSH_KEY}
           ansible_ssh_extra_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 YAML

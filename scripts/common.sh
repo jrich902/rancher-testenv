@@ -7,8 +7,102 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PROJECT_DIR
 
-BASE_IMAGE="$PROJECT_DIR/vm/base/ubuntu-24.04-server-cloudimg-amd64.img"
-BASE_URL="https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+# Distro selection. Two variants of the local lab are supported:
+#   DISTRO=ubuntu (default) — Ubuntu 24.04 cloud image, "ubuntu" guest user
+#   DISTRO=debian           — Debian 12 (bookworm) cloud image, "debian" user
+# Every piece of the toolchain (base image, disks, seeds, inventory user,
+# SSH user) is selected from this variable, so
+#   make <target> DISTRO=debian
+# builds the Debian 12 variant and
+#   make <target> DISTRO=ubuntu
+# builds the Ubuntu 24.04 variant (the default).
+DISTRO="${DISTRO:-ubuntu}"
+case "$DISTRO" in
+  ubuntu)
+    BASE_IMAGE="$PROJECT_DIR/vm/base/ubuntu-24.04-server-cloudimg-amd64.img"
+    BASE_URL="https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+    BASE_SHA512="a4522881be8c71c3d656a377099055910907f3a35766c55146dc674b38c0704bae6811d89d511ac0d5f485d408708a61080e8b2486978608c9286efa6a4bf039"
+    DEFAULT_USER="ubuntu"
+    USER_GECOS="Ubuntu"
+    ;;
+  debian)
+    BASE_IMAGE="$PROJECT_DIR/vm/base/debian-12-generic-amd64.qcow2"
+    BASE_URL="https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
+    BASE_SHA512="2be00f35e3004397f884aa62727c6e5821a4e1977ea11fd6d981b9478c9b33244251fa9fed664b2801407757459ec6f34f48b677c602adb84facbb0b243e6159"
+    DEFAULT_USER="debian"
+    USER_GECOS="Debian 12"
+    ;;
+  *)
+    echo "scripts/common.sh: unknown DISTRO='$DISTRO' (expected 'ubuntu' or 'debian')" >&2
+    exit 1
+    ;;
+esac
+
+# Host OS detection. Every script that installs or invokes host-side
+# tooling reads HOST_OS to choose between Homebrew (macOS) and apt (Linux).
+# Override with the HOST_OS environment variable (or OS, for good measure);
+# otherwise fall back to `uname -s`. Normalized to a lowercase family enum:
+#   linux  — any Linux host (apt toolchain)
+#   macos  — macOS host (Homebrew toolchain)
+# Unknown values are a hard error rather than a silent fallback, so a
+# typo cannot quietly select the wrong installer.
+HOST_OS="${HOST_OS:-${OS:-$(uname -s)}}"
+case "$(printf '%s' "$HOST_OS" | tr '[:upper:]' '[:lower:]')" in
+  linux|ubuntu|debian) HOST_OS="linux" ;;
+  darwin|macos|osx)    HOST_OS="macos" ;;
+  *)
+    echo "scripts/common.sh: unknown HOST_OS='$HOST_OS' (expected 'linux' or 'macos')" >&2
+    exit 1
+    ;;
+esac
+
+# Host architecture, normalized to amd64|arm64 (drives the terraform binary
+# platform and the install hints in preflight).
+HOST_ARCH="${HOST_ARCH:-$(uname -m)}"
+case "$HOST_ARCH" in
+  arm64|aarch64)  HOST_ARCH="arm64" ;;
+  x86_64|amd64)   HOST_ARCH="amd64" ;;
+  *)
+    echo "scripts/common.sh: unknown HOST_ARCH='$HOST_ARCH' (expected 'arm64' or 'amd64')" >&2
+    exit 1
+    ;;
+esac
+export HOST_OS HOST_ARCH
+
+# Portable host-side helpers. Linux and macOS diverge on `sha512sum`,
+# `shasum`, `stat` and `df`; everything that reads the host fs goes through
+# these so the gap is closed in one place.
+sha512_of() {
+  if [ "$HOST_OS" = "macos" ]; then
+    shasum -a 512 "$1" | cut -d' ' -f1
+  else
+    sha512sum "$1" | cut -d' ' -f1
+  fi
+}
+
+sha256_of() {
+  if [ "$HOST_OS" = "macos" ]; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    sha256sum "$1" | cut -d' ' -f1
+  fi
+}
+
+stat_bytes() {
+  if [ "$HOST_OS" = "macos" ]; then
+    stat -f%z "$1"
+  else
+    stat -c%s "$1"
+  fi
+}
+
+# Available GiB on the filesystem containing $1, rounded down (parsed from
+# the 1024-block count so it works on both GNU df -k and BSD df -k).
+df_avail_gb() {
+  local kb
+  kb="$(df -k "$1" | tail -1 | awk '{print $4}')"
+  echo $(( kb / 1048576 ))
+}
 
 # Network layout
 CLUSTER_SUBNET="192.168.123.0/24"
@@ -87,7 +181,7 @@ NEXUS_VM_DISK_SIZE="${NEXUS_VM_DISK_SIZE:-20G}"
 HOST_SSH_KEY="${HOME}/.ssh/id_ed25519"
 HOST_SSH_KEY_PUB="${HOST_SSH_KEY}.pub"
 
-export PROJECT_DIR BASE_IMAGE BASE_URL CLUSTER_SUBNET CLUSTER_MASK SERVER_IP AGENT_IP
+export PROJECT_DIR BASE_IMAGE BASE_URL BASE_SHA512 DISTRO DEFAULT_USER USER_GECOS CLUSTER_SUBNET CLUSTER_MASK SERVER_IP AGENT_IP
 export NEXUS_IP NEXUS_MAC NEXUS_MGMT_MAC NEXUS_SSH_PORT NEXUS_PORT DOCKER_PROXY_REPO_NAME RAW_PROXY_REPO_NAME RAW_PROXY_REMOTE_URL NEXUS_ADMIN_PASSWORD
 export MCAST_ADDRESS MCAST_PORT MCAST_NETDEV
 export SERVER_MAC AGENT_MAC SERVER_MGMT_MAC AGENT_MGMT_MAC NEXUS_MAC NEXUS_MGMT_MAC
