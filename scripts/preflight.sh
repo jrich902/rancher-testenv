@@ -15,6 +15,14 @@ for cmd in qemu-system-x86_64 qemu-img cloud-localds ansible-playbook ruby bundl
   else fail "$cmd (install via: sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils ansible ruby-full build-essential)"; fi
 done
 
+# Terraform is only needed for the production-shape mock validation, so it is
+# a warning, not a hard failure.
+if command -v terraform >/dev/null 2>&1; then
+  note "terraform ($(terraform version 2>/dev/null | head -n1))"
+else
+  warn "terraform not found — terraform/ validation will not run (install via scripts/install-as-root.sh)"
+fi
+
 echo "== Hardware / KVM =="
 if [ -w /dev/kvm ]; then note "/dev/kvm writable"; else warn "/dev/kvm not writable — VMs will be slow (use TCG emulation)"; fi
 
@@ -30,7 +38,7 @@ else
 fi
 
 echo "== Ports (in use = VMs likely already running) =="
-for port in "$SERVER_SSH_PORT" "$AGENT_SSH_PORT" 9000; do
+for port in "$SERVER_SSH_PORT" "$AGENT_SSH_PORT" "$NEXUS_SSH_PORT" "$MCAST_PORT"; do
   if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then
     warn "port $port already in use (VMs likely already running)"
   else

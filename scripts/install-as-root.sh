@@ -34,7 +34,38 @@ apt-get install -y --no-install-recommends \
   ruby-full \
   bundler \
   build-essential \
-  libssl-dev
+  libssl-dev \
+  curl \
+  unzip
+
+# Terraform: not in the Ubuntu apt archive, so install the pinned release
+# binary directly (sha256-verified against the published checksums file).
+# Idempotent + version-guarded: re-runs skip the download when the pinned
+# version is already installed (it is plausible some other tool brings a
+# different Terraform in, so the guard checks the exact pin, not presence).
+TERRAFORM_VERSION="1.17.2"
+TERRAFORM_SHA256="e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b"
+
+installed_terraform_version() {
+  command -v terraform >/dev/null 2>&1 || return 1
+  terraform version 2>/dev/null | head -1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1
+}
+
+if [ "$(installed_terraform_version || true)" = "v${TERRAFORM_VERSION}" ]; then
+  echo "terraform already installed at pinned version v${TERRAFORM_VERSION} — skipping"
+else
+  echo "installing terraform v${TERRAFORM_VERSION} ..."
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' EXIT
+  curl -fsSL -o "$tmpdir/terraform.zip" \
+    "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+  echo "${TERRAFORM_SHA256}  $tmpdir/terraform.zip" | sha256sum -c -
+  unzip -o -q "$tmpdir/terraform.zip" -d "$tmpdir"
+  install -m 0755 "$tmpdir/terraform" /usr/local/bin/terraform
+  rm -rf "$tmpdir"
+  trap - EXIT
+fi
+echo "terraform: $(terraform version | head -1)"
 
 # Sanity check
 if [ -r /etc/os-release ]; then
@@ -42,7 +73,7 @@ if [ -r /etc/os-release ]; then
   echo "distro: ${PRETTY_NAME:-$NAME $VERSION}"
 fi
 echo "--- tool check ---"
-for cmd in qemu-system-x86_64 qemu-img cloud-localds ansible-playbook ruby bundle git ssh; do
+for cmd in qemu-system-x86_64 qemu-img cloud-localds ansible-playbook ruby bundle git ssh terraform; do
   command -v "$cmd" >/dev/null 2>&1 && echo "  ok   $cmd" || echo "  MISSING: $cmd"
 done
 
@@ -51,3 +82,4 @@ qemu-system-x86_64 --version | head -1
 ansible-playbook --version | head -1
 ruby --version
 bundle --version
+terraform version | head -1

@@ -16,3 +16,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .mypy_cache/
+
+# Terraform local provider cache is machine-local state.
+terraform/.terraform/

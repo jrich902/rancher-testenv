@@ -1,9 +1,12 @@
 # Rancher RKE2 on QEMU
 
 A local 2-node Kubernetes cluster (one `rke2-server` + one `rke2-agent`)
-built from scratch on a plain Ubuntu 24.04 VM image. No hypervisor
-management, no cloud — just headless QEMU and a pinned copy of the
-unofficial Ansible playbook.
+built from scratch on a plain Ubuntu 24.04 VM image, **backed by a third VM
+running Nexus 3** as the shared repository manager. Containerd pulls and the
+pinned RKE2 tarball both flow through Nexus; containerd pulls come from a
+docker proxy, and the tarball from a raw proxy. No hypervisor management, no
+cloud — just headless QEMU and a pinned copy of the unofficial Ansible
+playbook.
 
 Everything lives in this repository directory. No cluster state is kept
 elsewhere, and no state persists between teardowns.
@@ -13,34 +16,46 @@ elsewhere, and no state persists between teardowns.
 ## Architecture
 
 ```
-                    ┌──────────────────────────────────────────────┐
-                    │  host (Linux, x86_64, KVM)                     │
-                    │                                               │
-   SSH / Ansible ◄──┼── slirp mgmt NIC (DHCP)                        │
-   127.0.0.1:10022/23│                                               │
-                    │   ┌────────────────┐   ┌──────────────────┐   │
-   cluster VLAN ◄───┼───┤  rke2-server   │   │  rke2-agent      │   │
-   192.168.123.0/24 │   │ CLUSTER NIC    │   │ CLUSTER NIC      │   │
-   (6443/9345)      │   │ 192.168.123.10 │◄──┼─► 192.168.123.11 │   │
-                    │   │          │     │   │      │           │   │
-                    │   │  socket  │     │   │ socket          │   │
-                    │   └────┬─────┘     │   └──────┬──────────┘   │
-                    │        │ listen    │ listen    │              │
-                    │        └────────┬──┘           │              │
-                    │               127.0.0.1:9000   │              │
-                    └───────────────────────────────────────────────┘
+                    ┌──────────────────────────────────────────────────────────┐
+                    │  host (Linux, x86_64, KVM)                                │
+                    │                                                          │
+   SSH / Ansible ◄──┼── slirp mgmt NIC (DHCP)                                   │
+   127.0.0.1:10022/23/24                                                        │
+                    │   ┌────────────────┐   ┌──────────────────┐                │
+   cluster VLAN ◄───┼───┤  rke2-server   │   │  rke2-agent      │                │
+   192.168.123.0/24 │   │ CLUSTER NIC    │   │ CLUSTER NIC      │                │
+   (6443/9345)      │   │ 192.168.123.10 │◄───┼──► 192.168.123.11 │                │
+                    │   │                │   │                │                │
+                    │   │ multicast netdev (mcast=230.0.0.1:9001)              │
+                    │   │   │          │                     │                │
+                    │   │   └──────────┼─────────────────┘                │
+                    │   │              ▼                                      │
+                    │   │        ┌───────────────┐                           │
+                    │   │        │  nexus-vm     │  192.168.123.20            │
+                    │   │        │  (Nexus 3)    │  serves the cluster       │
+                    │   │        └───────────────┘                           │
+                    │   └──────────────── same multicast segment ──────────┘   │
+                    └──────────────────────────────────────────────────────────┘
 ```
 
-- **Cluster NIC** — a static L2 segment between the two VMs via QEMU
-  socket netdevs (server listens on `127.0.0.1:9000`, agent connects).
-  The server owns the Kubernetes API on port 6443 / RKE2 join on 9345.
+- **Cluster NIC** — a static L2 segment shared by all three VMs via a
+  QEMU multicast socket netdev (`mcast=230.0.0.1:9001,localaddr=127.0.0.1`).
+  Every host in the segment is reachable L2, so the server's containerd
+  pulls and the tarball download both traverse it.
 - **Management NIC** — a per-VM slirp user-netdev with a host port
-  forward. SSH into the VM from the host via `127.0.0.1:10022` (server) /
-  `127.0.0.1:10023` (agent). Also gives the VMs outbound internet access
-  for the tarball download at converge time.
+  forward. SSH into each VM from the host via `127.0.0.1:10022` (server) /
+  `127.0.0.1:10023` (agent) / `127.0.0.1:10024` (nexus). Also gives the VMs
+  outbound internet access for the Nexus bootstrap (docker pull + repo
+  setup) at first boot.
 - **Management vs cluster** — keep data-plane traffic (Kubernetes) on
   the cluster NIC, and keep SSH/Ansible on the mgmt NIC. This is why the
   inventory points at `127.0.0.1` with a host port, not the cluster IPs.
+- **Nexus 3 VM** — a third VM running `sonatype/nexus3:3.98.3` (pinned
+  by digest). The cluster pulls its container images through a
+  `docker-proxy` repository and the pinned RKE2 tarball through a
+  `rke2-tarball-proxy` raw repository — both created idempotently at boot
+  by the nexus VM's cloud-init bootstrap script. Nexus serves HTTP on 8081
+  inside the VM.
 
 ## Sizing
 
@@ -48,8 +63,9 @@ elsewhere, and no state persists between teardowns.
 |----------|-------|
 | vCPUs    | 2 per VM (host: 8 cores) |
 | RAM      | 4 GB per VM (host: 60 GB) |
-| Disk     | 16 GB qcow2 per VM (backed by a shared base image) |
+| Disk     | 16 GB qcow2 per cluster VM (backed by a shared base image); Nexus VM: 20 GB qcow2 |
 | RKE2     | `v1.36.6+rke2r2` (pinned) |
+| Nexus    | `sonatype/nexus3:3.98.3` (pinned by digest, amd64) |
 | Image    | `ubuntu-24.04-server-cloudimg-amd64.img` (~592 MB) |
 
 ## Network layout
@@ -58,11 +74,17 @@ elsewhere, and no state persists between teardowns.
 |-------------|----------------------|------------------|--------------|
 | rke2-server | 192.168.123.10/24 (`52:54:00:aa:bb:10`) | DHCP            | `127.0.0.1:10022 → 22` |
 | rke2-agent  | 192.168.123.11/24 (`52:54:00:aa:bb:11`) | DHCP            | `127.0.0.1:10023 → 22` |
+| nexus       | 192.168.123.20/24 (`52:54:00:aa:bb:20`) | DHCP            | `127.0.0.1:10024 → 22` |
 
 - Cluster subnet: `192.168.123.0/24` (static, no gateway needed — the
-  two VMs are the only hosts).
-- The cluster socket listener lives on `127.0.0.1:9000` and is verified
-  before the agent is launched.
+  three VMs are the only hosts).
+- The shared cluster segment is a **multicast socket netdev**:
+  `-netdev socket,id=cluster,mcast=230.0.0.1:9001,localaddr=127.0.0.1`
+  (see `scripts/common.sh`). Every host in the segment shares the same
+  L2 broadcast domain, so the cluster can pull artifacts from Nexus over
+  the segment, and Nexus is reachable from both cluster VMs.
+- `make preflight` checks that the multicast port and the three SSH
+  forwards are free before the VMs are launched.
 
 ## CNI
 
@@ -118,7 +140,9 @@ Build the per-VM artifacts (idempotent):
 make seed disks               # cloud-init seed ISOs + per-VM qcow2 disks
 ```
 
-Launch the VMs (headless, daemonized):
+Launch the VMs (headless, daemonized). Nexus comes up **first** — the
+cluster pulls its artifacts through it, so the Nexus VM must be up and
+answering before the server boots:
 
 ```bash
 make vm-start
@@ -134,15 +158,22 @@ make converge                 # full install (server first, then agent)
 make converge EXTRA_ARGS="--tags cis"
 ```
 
+The converge pulls the pinned RKE2 tarball **through the Nexus raw proxy**
+(`rke2_install_tarball_url` in `inventory/group_vars/all.yml`) and containerd
+pulls **through the Nexus docker proxy** (`rke2_registry_config_file_path`
++ `templates/registries.yaml`). Both are served from the shared cluster
+segment by the Nexus VM, which is why Nexus is launched before the
+server and why it must be reachable from the cluster VMs.
+
 Check state and confirm the cluster is real:
 
 ```bash
-make check                    # serverspec against server + agent
+make check                    # serverspec against nexus + server + agent
 make verify                   # kubectl from the server VM (sudo; NOPASSWD on guest)
 ```
 
-Or open the lab tab — both nodes logged in over ssh, and the console
-pane live-streaming a command (default: `make check`):
+Or open the lab tab — the cluster nodes logged in over ssh, and the
+console pane live-streaming a command (default: `make check`):
 
 ```bash
 make tmux-lab                          # ssh panes + live serverspec output
@@ -191,16 +222,17 @@ Run `make` (or `make help`) to list targets. Summary:
 |--------|--------------|
 | `install-root` | sudo install of the root toolchain (sudo, interactive password) |
 | `preflight` | tool / KVM / SSH key / port / disk-space checks; exits non-zero on hard failure |
-| `seed` | build per-VM cloud-init seed ISOs |
+| `seed` | build per-VM cloud-init seed ISOs (nexus + server + agent) |
 | `disks` | create per-VM qcow2 disks (idempotent) |
 | `vm-bootstrap` | inventory + seed + disks — makes the VMs launchable |
-| `vm-start` | launch both VMs, headless |
-| `vm-stop` | stop both VMs gracefully (SIGTERM → SIGKILL) |
-| `vm-status` | report pidfile/port state for both VMs |
+| `vm-start` | launch all three VMs, headless (nexus first, then server, then agent) |
+| `vm-stop` | stop all three VMs gracefully (cluster down first, then nexus; SIGTERM → SIGKILL) |
+| `vm-status` | report pidfile/port state for all three VMs |
 | `vm-teardown` | stop + wipe everything (keeps the base image) |
 | `vm-teardown-wipe-base` | same + also wipes the downloaded base image |
 | `ssh-server` | interactive shell in the server VM |
 | `ssh-agent` | interactive shell in the agent VM |
+| `ssh-nexus` | interactive shell in the nexus VM |
 | `inventory` | regenerate the Ansible inventory + group vars |
 | `deps` | install vendored serverspec gems (first-time setup for `check`) |
 | `converge` | run the RKE2 playbook (server then agent), then re-assert kubectl access; `EXTRA_ARGS` passthrough |
@@ -208,11 +240,27 @@ Run `make` (or `make help`) to list targets. Summary:
 | `kubectl-setup` | make kubectl usable by the `ubuntu` user on the server VM (idempotent) |
 | `lint` | run ansible-lint over the vendored `rke2-ansible/` tree (same check the pre-commit hook enforces) |
 | `pre-commit` | run every pre-commit hook against the whole repo (what the commit hook enforces) |
-| `check` | Serverspec state checks (one run per VM) |
+| `terraform-validate` | validate the production-shape mock (`terraform init` + `validate` + `fmt -check`, offline-safe except for the init download) |
+| `check` | Serverspec state checks (one run per VM: nexus, server, agent) |
 | `verify` | confirm `kubectl get nodes` works from the server VM (root) |
-| `tmux-lab` | open a tmux tab with ssh panes for both nodes + a live console pane (`CONSOLE_CMD` to override) |
+| `tmux-lab` | open a tmux tab with ssh panes for the cluster nodes + a live console pane (`CONSOLE_CMD` to override) |
 | `clean` | remove logs, pidfiles, sockets (keep VMs + disks) |
 | `clean-all` | stop + wipe everything (alias for `vm-teardown`) |
+
+## Terraform mock (production shape)
+
+The `terraform/` directory is a **mock of the production deployment shape**:
+three OpenStack VMs (server, agent, nexus) on one shared cluster network
++ subnet (`192.168.123.0/24`), static IPs via neutron ports, and a security
+group opening SSH + the cluster API ports. Nothing here is applied locally;
+it exists so the production intent is reviewable. Validate it with:
+
+```bash
+make terraform-validate
+```
+
+A real apply against an OpenStack cloud only needs `image_id`, `flavor_id`
+and the key pair to be supplied — see `terraform/README.md`.
 
 ## Linting & git workflow
 
@@ -258,10 +306,14 @@ fix the flagged lines.
 | knob | where | how |
 |------|-------|-----|
 | RKE2 version | `inventory/group_vars/all.yml` (`rke2_install_version`) | bump the pin, then `make converge` |
+| Nexus image | `scripts/generate-seed.sh` (`NEXUS_IMAGE`) | bump the tag **and** the digest together (same edit), then `make seed` + `make vm-stop/start nexus` |
+| Nexus admin password | `scripts/common.sh` (`NEXUS_ADMIN_PASSWORD`) | edit, then `make seed` + `make vm-stop/start nexus` |
+| Nexus repositories | `scripts/generate-seed.sh` (bootstrap script) | edit the repo-creation payloads + see `/service/rest/v1` |
 | Cluster vars | `inventory/group_vars/all.yml` (`cluster_rke2_config`) | add RKE2 config (e.g. `selinux: true`), then `make converge` |
 | Per-node config | `inventory/group_vars/rke2_servers.yml` / `rke2_agents.yml` | use `group_rke2_config` or per-host `host_rke2_config` |
 | SSH key | `~/.ssh/id_ed25519` | replace both halves, re-run `make seed`, `make vm-stop/start` |
 | VM sizing | `scripts/common.sh` (`VM_CPUS`/`VM_MEMORY`/`VM_DISK_SIZE`) | edit, then `make disks` + `make vm-start` |
+| Nexus VM sizing | `scripts/common.sh` (`NEXUS_VM_CPUS`/`NEXUS_VM_MEMORY`/`NEXUS_VM_DISK_SIZE`) | edit, then `make disks` + `make vm-start` |
 | CNI | `inventory/group_vars/all.yml` (`cluster_rke2_config: cni`) | edit (`canal` now `calico`), then `make converge` |
 | Calico node-IP override | `templates/addons/rke2-calico-config.yaml` | edit the pin, then `make converge` (manifest re-syncs onto the server) |
 | Base image | `scripts/common.sh` (`BASE_URL`) | edit + download, then `make disks` |
@@ -278,8 +330,8 @@ make vm-stop        # graceful stop; --keep-base not needed
 make vm-status      # confirm the VMs are down
 ```
 
-Logs live in `logs/rke2-{server,agent}.log` (serial console).
-Pidfiles live in `.run/`. Socket state lives in `.run/socket/`.
+Logs live in `logs/rke2-{server,agent,nexus}.log` (serial console).
+Pidfiles live in `.run/`.
 
 ## How to run (teardown)
 
@@ -296,15 +348,27 @@ and the generated inventory. The base image is kept by default
 
 - **`preflight` fails on `bundle`** — run `make deps` (or
   `sudo bash scripts/install-as-root.sh` if you haven't yet).
-- **VMs start but SSH times out** — confirm port 9000 is listening
-  (`make vm-status`), then check `logs/rke2-*.log` for boot spam.
+- **`preflight` warns about `terraform`** — run
+  `sudo bash scripts/install-as-root.sh`; `make terraform-validate` needs
+  it.
+- **VMs start but SSH times out** — confirm the multicast segment port and the
+  three SSH forwards are up (`make vm-status`), then check
+  `logs/rke2-*.log` for boot spam.
 - **Ansible cannot reach a VM** — confirm the slirp forward is up
   (`make vm-status`) and the SSH key matches
   `inventory/hosts.yml` (`ansible_ssh_private_key_file`).
 - **Agent fails to join** — the playbook waits for the server to be
-  ready; confirm `make vm-status` shows both VMs up and
+  ready; confirm `make vm-status` shows all three VMs up and
   `make verify` passes from the server.
-- **CNI/CoreDNS down (`rke2-canal-*` crash-looping, pods stuck
+- **Nexus VM boots but the API never comes up** — check the serial console
+  (`logs/rke2-nexus.log`) and the cloud-init bootstrap output; the
+  bootstrap script waits up to 10 min for the API before failing.
+- **containerd pulls fail / tarball 404** — confirm Nexus is reachable
+  from the cluster VMs on the shared segment and that the bootstrap
+  created the `docker-proxy` / `rke2-tarball-proxy` repositories
+  (`make ssh-nexus`, then `curl -u admin:admin123
+  http://127.0.0.1:8081/service/rest/v1/repositories`).
+- **Calico down (`rke2-canal-*` crash-looping, pods stuck
   `ContainerCreating`, no pod IPs)** — the canal CNI flexvol init
   container traps (SIGILL) on this QEMU guest. The cluster uses
   `cni: calico`; if you reverted to `canal`, switch back and re-converge.

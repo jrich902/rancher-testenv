@@ -1,0 +1,17 @@
+# Containerd registry mirror configuration for the lab cluster.
+#
+# Applied by scripts/gen-inventory.sh via rke2_registry_config_file_path; the
+# vendored rke2-ansible configure_rke2.yml deploys this file to
+# /etc/rancher/rke2/registries.yaml on every node (server + agent).
+#
+# The cluster pulls its images through the Nexus docker proxy, which caches
+# docker.io on-demand. The endpoint is the bare repository base URL (no /v2/
+# suffix): containerd appends /v2 to it automatically.
+#
+# NB: the default endpoint (https://index.docker.io/v2) is still tried as a
+# last resort if the mirror is unreachable — set `mirror_then_default` via
+# the containerd config if air-gapped pulls should be enforced.
+mirrors:
+  docker.io:
+    endpoint:
+      - "http://192.168.123.20:8081/repository/docker-proxy"

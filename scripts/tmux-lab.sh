@@ -1,7 +1,7 @@
 #!/bin/bash
-# Open a lab tab in the running tmux session with both nodes logged in over
-# ssh and a live console pane running the given command (default: the
-# serverspec checks). Re-running the tool refreshes the tab.
+# Open a lab tab in the running tmux session with the cluster nodes logged
+# in over ssh and a live console pane running the given command (default:
+# the serverspec checks). Re-running the tool refreshes the tab.
 #
 # Usage:
 #   bash scripts/tmux-lab.sh ["console command"]
@@ -61,4 +61,5 @@ tmux select-window -t "$WINDOW"
 echo "opened tmux tab '${WIN_NAME}' in session '${SESSION}':"
 echo "  left    : rke2-server (master) over ssh :${SERVER_SSH_PORT}"
 echo "  top-right : rke2-agent (worker) over ssh :${AGENT_SSH_PORT}"
+echo "  (the nexus VM is reachable on the shared segment; see README)"
 echo "  console  : ${CONSOLE_CMD} (live serverspec output)"

@@ -17,5 +17,6 @@ print_vm() {
   printf "rke2-%-7s %-28s ssh:127.0.0.1:%-5s %s\n" "$name" "$status" "$port" "$tcp_state"
 }
 
+print_vm nexus "$NEXUS_SSH_PORT"
 print_vm server "$SERVER_SSH_PORT"
 print_vm agent "$AGENT_SSH_PORT"

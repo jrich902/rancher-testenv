@@ -13,6 +13,11 @@ set -euo pipefail
 INV_DIR="$PROJECT_DIR/inventory"
 GROUP_VARS="$INV_DIR/group_vars"
 
+# Pinned RKE2 release. The tarball URL is derived from this pin, so the two
+# stay in sync by construction. Bump the pin AND the Nexus raw-proxy remoteUrl
+# (scripts/common.sh: RAW_PROXY_REMOTE_URL) together.
+RKE2_VERSION="v1.36.6+rke2r2"
+
 mkdir -p "$GROUP_VARS"
 
 SSH_KEY="$HOME/.ssh/id_ed25519"
@@ -42,7 +47,7 @@ YAML
 cat > "$GROUP_VARS/all.yml" << YAML
 ---
 # Pinned, minimal tweaks for the lab cluster (see README).
-rke2_install_version: v1.36.6+rke2r2
+rke2_install_version: ${RKE2_VERSION}
 # API server address lives on the static cluster VLAN. The playbook reads
 # this for the in-cluster join URL so agents connect over the cluster NIC.
 rke2_kubernetes_api_server_host: "${SERVER_IP}"
@@ -52,6 +57,15 @@ rke2_kubernetes_api_server_host: "${SERVER_IP}"
 # pod networking down before CNI can come up. Calico works.
 cluster_rke2_config:
   cni: calico
+# Containerd pulls through the Nexus docker proxy, not the public registry.
+# Path is resolved relative to the playbook dir by the vendored playbook;
+# content lives in templates/registries.yaml (mirrors docker.io -> the Nexus
+# proxy endpoint, no /v2/ suffix — the bare repo base).
+rke2_registry_config_file_path: "{{ playbook_dir }}/../../templates/registries.yaml"
+# Tarball download proxied through the Nexus raw proxy so every artifact
+# the cluster pulls flows through the repository manager. Reachable from
+# both cluster VMs (same cluster subnet as the Nexus VM).
+rke2_install_tarball_url: "http://${NEXUS_IP}:${NEXUS_PORT}/repository/${RAW_PROXY_REPO_NAME}/rke2.linux-amd64.tar.gz"
 YAML
 
 cat > "$GROUP_VARS/rke2_servers.yml" << YAML

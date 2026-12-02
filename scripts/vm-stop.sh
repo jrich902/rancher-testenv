@@ -1,5 +1,6 @@
 #!/bin/bash
-# Stop the cluster VMs gracefully (SIGTERM via pidfile, then SIGKILL fallback).
+# Stop the lab cluster VMs gracefully (SIGTERM via pidfile, then SIGKILL fallback).
+# Order: the cluster comes down first, then the Nexus VM that serves it.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -34,3 +35,4 @@ stop_vm() {
 
 stop_vm agent
 stop_vm server
+stop_vm nexus

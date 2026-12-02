@@ -1,4 +1,6 @@
-# Rancher RKE2 lab cluster on QEMU (Ubuntu 24.04 cloud image).
+# Rancher RKE2 lab cluster on QEMU (Ubuntu 24.04 cloud image), backed by a
+# third VM running Nexus 3 as the shared repository manager for the cluster
+# (containerd pulls + the pinned RKE2 tarball both flow through it).
 #
 # Requires the root toolchain install first:
 #   make install-root      # sudo, interactive password
@@ -8,8 +10,9 @@
 #   make vm-start   → bring the cluster up (headless)
 #   make ssh-server → open a shell in the server VM
 #   make converge   → run the RKE2 playbook (site.yml)
-#   make check      → serverspec state checks against both VMs
+#   make check      → serverspec state checks against all three VMs
 #   make lint       → ansible-lint over the vendored rke2-ansible tree
+#   make terraform-validate → validate the production-shape mock (no apply)
 #   make vm-stop    → stop the VMs
 #   make vm-teardown → stop + wipe everything (keeps the base image)
 
@@ -20,6 +23,9 @@ RKE2_DIR      := rke2-ansible
 INVENTORY     := inventory/hosts.yml
 SERVER_PORT   := 10022
 AGENT_PORT    := 10023
+NEXUS_SSH_PORT := 10024
+NEXUS_PORT    := 8081
+NEXUS_ADMIN_PASSWORD ?= admin123
 SSH_KEY       := $(HOME)/.ssh/id_ed25519
 SSH_OPTS      := -i $(SSH_KEY) -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
 
@@ -41,6 +47,7 @@ preflight: ## run preflight checks (tools, base image, ports, disk)
 
 .PHONY: seed
 seed: ## build per-VM cloud-init seed ISOs
+	bash scripts/generate-seed.sh nexus nexus-vm 192.168.123.20 52:54:00:aa:bb:20 52:54:00:99:01:20 nexus
 	bash scripts/generate-seed.sh server rke2-server 192.168.123.10 52:54:00:aa:bb:10 52:54:00:99:01:10
 	bash scripts/generate-seed.sh agent  rke2-agent 192.168.123.11 52:54:00:aa:bb:11 52:54:00:99:01:11
 
@@ -54,16 +61,16 @@ inventory: ## regenerate the Ansible inventory + group vars
 
 .PHONY: vm-bootstrap
 vm-bootstrap: inventory seed disks ## seed + disks + inventory; makes the VMs launchable
-	@echo "VMs are launchable. Next: make vm-start"
+	@echo "VMs are launchable. Next: make vm-start (nexus first, then the cluster)"
 
 ## ---------- VM lifecycle ----------
 
 .PHONY: vm-start
-vm-start: ## launch both VMs (headless)
+vm-start: ## launch all three VMs (headless, nexus first, then server, then agent)
 	bash scripts/vm-start.sh
 
 .PHONY: vm-stop
-vm-stop: ## stop both VMs gracefully
+vm-stop: ## stop all three VMs gracefully (cluster down first, then nexus)
 	bash scripts/vm-stop.sh
 
 .PHONY: vm-status
@@ -88,6 +95,10 @@ ssh-server: ## shell into the server VM
 ssh-agent: ## shell into the agent VM
 	ssh $(SSH_OPTS) -p $(AGENT_PORT) ubuntu@127.0.0.1
 
+.PHONY: ssh-nexus
+ssh-nexus: ## shell into the nexus VM
+	ssh $(SSH_OPTS) -p $(NEXUS_SSH_PORT) ubuntu@127.0.0.1
+
 .PHONY: kubectl-setup
 kubectl-setup: ## set up kubectl for the ubuntu user (server VM)
 	bash scripts/setup-kubectl.sh
@@ -101,6 +112,12 @@ lint: ## run ansible-lint over the vendored rke2-ansible tree (same check the pr
 .PHONY: pre-commit
 pre-commit: ## run every pre-commit hook against the whole repo (what the commit hook enforces)
 	pre-commit run --all-files
+
+.PHONY: terraform-validate
+terraform-validate: ## validate the production-shape mock (init + validate + fmt, offline-safe except for the init download)
+	cd terraform && terraform init -backend=false -input=false \
+		&& terraform validate \
+		&& terraform fmt -check -recursive -diff
 
 ## ---------- automation ----------
 
@@ -117,7 +134,8 @@ deps: ## install the vendored serverspec gems (first-time setup)
 	bundle install
 
 .PHONY: check
-check: deps ## run Serverspec state checks (both VMs)
+check: deps ## run Serverspec state checks (all three VMs)
+	SERVERSPEC_HOST=127.0.0.1 SERVERSPEC_PORT=$(NEXUS_SSH_PORT) SERVERSPEC_KEY=$(SSH_KEY) NEXUS_PORT=$(NEXUS_PORT) NEXUS_ADMIN_PASSWORD=$(NEXUS_ADMIN_PASSWORD) bundle exec rspec spec/nexus.rb
 	SERVERSPEC_HOST=127.0.0.1 SERVERSPEC_PORT=$(SERVER_PORT) SERVERSPEC_KEY=$(SSH_KEY) bundle exec rspec spec/server.rb
 	SERVERSPEC_HOST=127.0.0.1 SERVERSPEC_PORT=$(AGENT_PORT)  SERVERSPEC_KEY=$(SSH_KEY) bundle exec rspec spec/agent.rb
 
@@ -132,7 +150,7 @@ verify: ## confirm kubectl works from the server VM (root)
 CONSOLE_CMD ?= make check 2>&1
 
 .PHONY: tmux-lab
-tmux-lab: ## open a tmux tab with both nodes over ssh + a live console pane
+tmux-lab: ## open a tmux tab with the nodes over ssh + a live console pane
 	bash scripts/tmux-lab.sh "$(CONSOLE_CMD)"
 
 ## ---------- maintenance ----------
