@@ -201,6 +201,9 @@ verify: ## confirm kubectl works from the server VM (root)
 
 # Console command run in the tmux tab's bottom pane. Override on the
 # command line, e.g.: make tmux-lab CONSOLE_CMD="make converge 2>&1"
+# The script propagates the DISTRO selection into the console command
+# (the pane inherits the tmux server's environment, where DISTRO is unset)
+# unless the command already carries a DISTRO=.
 CONSOLE_CMD ?= make check 2>&1
 
 .PHONY: tmux-lab

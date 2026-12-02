@@ -6,6 +6,12 @@
 # Usage:
 #   bash scripts/tmux-lab.sh ["console command"]
 #   make tmux-lab CONSOLE_CMD='make check 2>&1'
+#   make tmux-lab DISTRO=debian
+#
+# The console pane runs under the tmux server's environment, where DISTRO is
+# unset, so the distro selection is propagated into the console command
+# (see below). Explicit CONSOLE_CMD values are expected to also carry the
+# distro selection when overriding (e.g. CONSOLE_CMD='make check DISTRO=debian 2>&1').
 #
 # Layout:
 #   left (full height)  : rke2-server (master) over ssh
@@ -16,6 +22,16 @@ set -euo pipefail
 
 WIN_NAME="rke2-lab"
 CONSOLE_CMD="${1:-${CONSOLE_CMD:-make check 2>&1}}"
+
+# The console pane runs in the tmux server's environment, which does not
+# carry the distro selection: without it being explicit in the command
+# line, the embedded `make` falls back to the default (ubuntu) variant and
+# the checks fail against the wrong guest user. Respect a DISTRO= already
+# present in the command; otherwise append the resolved one.
+case "$CONSOLE_CMD" in
+  *DISTRO=*) ;;
+  *) CONSOLE_CMD="${CONSOLE_CMD} DISTRO=${DISTRO}" ;;
+esac
 
 # Which session to target (the one we are attached to).
 SESSION="${TMUX_SESSION:-$(tmux display-message -p '#{session_name}' 2>/dev/null || true)}"

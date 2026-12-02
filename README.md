@@ -580,10 +580,13 @@ make verify                   # kubectl from the server VM (sudo; NOPASSWD on gu
 ```
 
 Or open the lab tab — the cluster nodes logged in over ssh, and the
-console pane live-streaming a command (default: `make check`):
+console pane live-streaming a command (default: `make check`, with the
+distro selection propagated into the command — e.g. `make check 2>&1
+DISTRO=debian` when `DISTRO=debian` is selected):
 
 ```bash
 make tmux-lab                          # ssh panes + live serverspec output
+make tmux-lab DISTRO=debian            # ssh panes + serverspec against debian
 make tmux-lab CONSOLE_CMD='make converge 2>&1'
 ```
 
@@ -772,7 +775,7 @@ make check DISTRO=debian
 | `deps` | install vendored serverspec gems (first-time setup for `check`) |
 | `check` | Serverspec state checks (one run per VM: nexus, server, agent) |
 | `verify` | confirm `kubectl get nodes` works from the server VM (root) |
-| `tmux-lab` | open a tmux tab with ssh panes for the cluster nodes + a live console pane (`CONSOLE_CMD` to override) |
+| `tmux-lab` | open a tmux tab with ssh panes for the cluster nodes + a live console pane (`CONSOLE_CMD` to override; the console command inherits the selected `DISTRO`) |
 | `clean` | remove logs, pidfiles, sockets (keep VMs + disks) |
 | `clean-all` | stop + wipe everything (alias for `vm-teardown`) |
 
