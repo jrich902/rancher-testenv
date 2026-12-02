@@ -78,31 +78,10 @@ What it is **not**:
 
 ## Architecture
 
-```
-        ┌──────────────────────────────────────────────────────────────┐
-        │               host (Linux or macOS, x86_64)                 │
-        │                                                              │
-        │  SSH / Ansible                    cluster VLAN               │
-        │  127.0.0.1:10022/23/24            192.168.123.0/24           │
-        │       │                            │                         │
-        │  slirp mgmt NIC         slirp mgmt NIC                        │
-        │       (SSH)            (SSH)       │                         │
-        │       │                            │                         │
-        │  ┌────┴────────────────────────────▼────┐                    │
-        │  │  rke2-server   │   rke2-agent         │  cluster segment   │
-        │  │  192.168.123.10│   192.168.123.11      │  (static, L2)     │
-        │  └───────┬────────┴─────────┬───────────┘                    │
-        │          │                  │                                │
-        │  multicast socket netdev (230.0.0.1:9001, localaddr=127.0.0.1)│
-        │          │                  │                                │
-        │  ┌───────┴──────────────────▼───────────┐                    │
-        │  │  nexus-vm (Nexus 3)                   │                    │
-        │  │  192.168.123.20 — serves the cluster  │                    │
-        │  │  images via docker-proxy, tarball      │                    │
-        │  │  via rke2-tarball-proxy               │                    │
-        │  └──────────────────────────────────────┘                    │
-        └──────────────────────────────────────────────────────────────┘
-```
+![Architecture](docs/architecture.svg)
+
+> Generated from `docs/architecture.puml` via PlantUML (Docker CLI) —
+> regenerate with `make diagram`.
 
 - **Cluster NIC** — a static L2 segment shared by all three VMs via a
   QEMU multicast socket netdev (`mcast=230.0.0.1:9001,localaddr=127.0.0.1`).

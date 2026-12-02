@@ -1,0 +1,18 @@
+@startuml
+title "RKE2 lab architecture"
+node "host: Linux or macOS, x86_64" {
+  node "cluster VLAN: 192.168.123.0/24" as vlan {
+    node "rke2-server: 192.168.123.10" as server
+    node "rke2-agent: 192.168.123.11" as agent
+    server -- agent : static L2 (multicast netdev 230.0.0.1:9001, localaddr=127.0.0.1)
+  }
+  node "SSH / Ansible (mgmt)" as ssh {
+    node "127.0.0.1:10022 -> rke2-server" as ssh1
+    node "127.0.0.1:10023 -> rke2-agent" as ssh2
+    node "127.0.0.1:10024 -> nexus-vm" as ssh3
+  }
+  node "nexus-vm: 192.168.123.20" as nexus
+  server -- nexus : multicast netdev 230.0.0.1:9001
+  agent -- nexus : multicast netdev 230.0.0.1:9001
+}
+@enduml

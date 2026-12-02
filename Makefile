@@ -166,6 +166,13 @@ terraform-validate: ## validate the production-shape mock (init + validate + fmt
 		&& terraform validate \
 		&& terraform fmt -check -recursive -diff
 
+## ---------- docs ----------
+
+.PHONY: diagram
+diagram: ## regenerate the architecture diagram (docs/architecture.svg) via PlantUML in a container
+	bash scripts/diagram.sh
+
+
 ## ---------- automation ----------
 
 .PHONY: converge
