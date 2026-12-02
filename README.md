@@ -357,6 +357,35 @@ constants — the hostname, IPs and MACs all come from `scripts/common.sh`.
 
 ## The Ansible inventory & playbook
 
+### Why the vendored unofficial playbook?
+
+There is no official Rancher Ansible playbook for RKE2 — Rancher's own
+provisioning path is the tarball + `rke2` installer (or a Rancher server
+managing the install), which is imperative and self-managed, not an
+idempotent, checksum-managed playbook. To keep this lab self-contained and
+reproducible, the base provisioning mechanism is the **vendored unofficial
+playbook** (`rke2-ansible/` — upstream
+[`rancherfederal/rke2-ansible`](https://github.com/rancherfederal/rke2-ansible),
+v2.1.0, published by Rancher Government). It exists because it gives:
+
+- an Ansible-native, idempotent install path — config is deployed via
+  `add_ansible_managed_config` (checksum-managed, safe to re-run), the pinned
+  tarball installs under `/var/lib/rancher/rke2/`, and the manifests
+  (`templates/addons/`) are synced from repo-local content;
+- a tarball/air-gap install path — `rke2_install_tarball_url` is fetched via
+  `get_url`, so the lab routes the tarball through the Nexus raw proxy instead
+  of GitHub directly;
+- one distro-agnostic role that branches on `os_family` (apt for the Debian
+  family), so the Ubuntu 24.04 and Debian 12 variants share it — only the
+  entry point differs (`site.yml` vs `site-debian12.yml`);
+- a pinned, in-repo baseline — unmodified upstream except for the lint config,
+  so `make converge` is reproducible and never fetches upstream at converge
+  time.
+
+The trade-off is that it is **unofficial** — Rancher Government publishes it
+"as-is", best-effort, with no support guarantee — so it is vendored and pinned
+rather than pulled live, and the distro entry points are kept thin on purpose.
+
 ### How inventory is generated
 
 `make inventory` (`scripts/gen-inventory.sh`) regenerates
