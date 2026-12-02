@@ -34,6 +34,9 @@
 #   Linux (host)  — apt toolchain, run as root (sudo)
 #   macOS (host)  — Homebrew toolchain, run as your regular user
 # Guest-side apt inside the VMs is unchanged in both cases.
+# kubectl is part of the HOST toolchain (installed pinned + checksum-verified);
+# it is the client you run against the cluster from your machine, separate
+# from the in-VM setup (make kubectl-setup).
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -96,7 +99,7 @@ download-base: ## download + checksum-verify the distro-selected base image
 	bash scripts/download-base.sh
 
 .PHONY: install-root
-install-root: ## install host toolchain (sudo on Linux; regular user on macOS)
+install-root: ## install host toolchain (sudo on Linux; regular user on macOS) — includes kubectl
 ifeq ($(HOST_OS),macos)
 	bash scripts/install-as-root.sh
 else

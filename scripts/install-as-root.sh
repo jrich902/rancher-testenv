@@ -10,8 +10,10 @@
 # Both paths install the same versions/tools for the lab:
 #   qemu (qemu-system-x86_64 + qemu-img), cloud-localds (for the per-VM
 #   seed ISOs), ansible (playbook engine), ruby + bundler (serverspec),
-#   and the pinned terraform release (sha256-verified from the published
-#   checksums, per host arch).
+#   the pinned terraform release (sha256-verified from the published
+#   checksums, per host arch), and the pinned kubectl release (the host-side
+#   client for accessing the cluster — same checksum-verified pattern,
+#   per host arch).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -36,9 +38,20 @@ fi
 # different Terraform in, so the guard checks the exact pin, not presence).
 TERRAFORM_VERSION="1.17.2"
 
+# kubectl: the host-side client for the cluster. Same pattern — pinned
+# release, checksum-verified against the published .sha256 sidecar, and
+# installed next to the other pinned tools. Same idempotence/version-guard
+# rationale as terraform.
+KUBECTL_VERSION="1.31.0"
+
 installed_terraform_version() {
   command -v terraform >/dev/null 2>&1 || return 1
   terraform version 2>/dev/null | head -1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1
+}
+
+installed_kubectl_version() {
+  command -v kubectl >/dev/null 2>&1 || return 1
+  kubectl version --client 2>/dev/null | head -1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1
 }
 
 install_terraform() {
@@ -83,6 +96,50 @@ install_terraform() {
     echo "terraform installed at: ${target}"
   else
     install -m 0755 "$tmpdir/terraform" /usr/local/bin/terraform
+  fi
+  rm -rf "$tmpdir"
+  trap - EXIT
+}
+
+install_kubectl() {
+  if [ "$(installed_kubectl_version || true)" = "v${KUBECTL_VERSION}" ]; then
+    echo "kubectl already installed at pinned version v${KUBECTL_VERSION} — skipping"
+    return 0
+  fi
+  local platform
+  case "$HOST_OS" in
+    linux)  platform="linux" ;;
+    macos)  platform="darwin" ;;
+    *)      echo "install-as-root.sh: unsupported HOST_OS '$HOST_OS'" >&2; exit 1 ;;
+  esac
+  local arch_path="${platform}/${HOST_ARCH}"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' EXIT
+  echo "installing kubectl v${KUBECTL_VERSION} (${arch_path}) ..."
+  curl -fsSL -o "$tmpdir/kubectl" \
+    "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/${arch_path}/kubectl"
+  # Verify against the published checksum sidecar (the per-arch published
+  # file, not hardcoded) — same source of truth for every arch.
+  local expected_sha
+  expected_sha="$(curl -fsSL "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/${arch_path}/kubectl.sha256" \
+    | tr -d '[:space:]')"
+  local actual_sha
+  actual_sha="$(sha256_of "$tmpdir/kubectl")"
+  if [ "$actual_sha" != "$expected_sha" ]; then
+    echo "ERROR: sha256 mismatch for kubectl v${KUBECTL_VERSION}" >&2
+    echo "  expected: ${expected_sha}" >&2
+    echo "  actual:   ${actual_sha}" >&2
+    return 1
+  fi
+  chmod +x "$tmpdir/kubectl"
+  if [ "$HOST_OS" = "macos" ]; then
+    # Keep the pinned binary next to the other Homebrew-installed tools.
+    local target="$(brew --prefix)/bin/kubectl"
+    install -m 0755 "$tmpdir/kubectl" "$target"
+    echo "kubectl installed at: ${target}"
+  else
+    install -m 0755 "$tmpdir/kubectl" /usr/local/bin/kubectl
+    echo "kubectl installed at: /usr/local/bin/kubectl"
   fi
   rm -rf "$tmpdir"
   trap - EXIT
@@ -138,6 +195,7 @@ MSG
   echo "cloud-localds installed at: ${local_brew_prefix}/bin/cloud-localds"
 
   install_terraform
+  install_kubectl
 
 else
   # ------- Linux: apt via sudo (must run as root) -------
@@ -166,6 +224,7 @@ else
     unzip
 
   install_terraform
+  install_kubectl
 fi
 
 # Sanity check
@@ -182,7 +241,7 @@ elif [ -r /etc/os-release ]; then
 fi
 echo "--- tool check ---"
 missing=0
-for cmd in qemu-system-x86_64 qemu-img cloud-localds ansible-playbook ruby bundle git ssh terraform; do
+for cmd in qemu-system-x86_64 qemu-img cloud-localds ansible-playbook ruby bundle git ssh terraform kubectl; do
   if command -v "$cmd" >/dev/null 2>&1; then echo "  ok   $cmd"; else echo "  MISSING: $cmd"; missing=1; fi
 done
 if [ "$missing" -ne 0 ]; then
@@ -201,6 +260,7 @@ ansible-playbook --version | head -1
 ruby --version
 (bundle --version 2>/dev/null || gem list bundler -d 2>/dev/null | head -1)
 terraform version | head -1
+kubectl version --client 2>/dev/null | head -1
 
 if [ "$HOST_OS" = "macos" ]; then
   echo

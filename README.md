@@ -36,7 +36,8 @@ elsewhere, and no state persists between teardowns.
 
 ### Host OS support
 
-The host-side toolchain (QEMU, Ansible, Ruby/Bundler, Terraform, cloud-localds)
+The host-side toolchain (QEMU, Ansible, Ruby/Bundler, Terraform, cloud-localds,
+kubectl)
 is picked from the host OS. `scripts/common.sh` detects it from the `HOST_OS`
 environment variable (or `OS`, falling back to `uname -s`) — override
 explicitly with `HOST_OS=linux` or `HOST_OS=macos`:
@@ -47,8 +48,8 @@ explicitly with `HOST_OS=linux` or `HOST_OS=macos`:
   `bash scripts/install-as-root.sh`. The installer installs `qemu`,
   `cdrtools` (mkisofs — the iso9660 backing `cloud-localds` needs),
   `ansible`, `ruby`, `unzip`, `curl`, a Homebrew-managed `cloud-localds`
-  shim (patched to call mkisofs), and the pinned Terraform binary for the
-  host's architecture.
+  shim (patched to call mkisofs), and the pinned Terraform and kubectl
+  binaries for the host's architecture.
 
 > **Honest state of the macOS path.** Verified via a simulated Homebrew
 > environment (stub `brew`/`xcode-select`): installer dispatch, sanity
@@ -123,12 +124,12 @@ Everything below is driven by the Makefile; the order matters.
    - **Linux** — run as root (sudo, interactive password); installs the
      root toolchain from the distro archive (qemu-system-x86, qemu-utils,
      cloud-image-utils, ansible, ruby-full, bundler, build-essential,
-     libssl-dev, curl, unzip) plus the pinned Terraform release
-     (v1.17.2, sha256-verified against the published checksums).
+     libssl-dev, curl, unzip) plus the pinned Terraform and kubectl
+     releases (sha256-verified against the published checksums, v1.31.0).
    - **macOS** — run as your regular user (no sudo); installs the same
      toolchain via Homebrew (qemu, cdrtools, ansible, ruby, unzip, curl plus
      a Homebrew-managed cloud-localds shim) and the same pinned Terraform
-     release for the host's architecture.
+     and kubectl releases for the host's architecture.
    This is the only step that needs extra privileges.
 2. **Preflight** — `make preflight` (`scripts/preflight.sh`). Checks host
    tools (qemu-system-x86_64, qemu-img, cloud-localds, ansible-playbook,
@@ -521,10 +522,12 @@ Ansible. One-time:
 
 The Linux path installs the toolchain from the host distro archive
 (qemu-system-x86, qemu-utils, cloud-image-utils, ansible, ruby-full,
-build-essential, libssl-dev, curl, unzip) plus the pinned Terraform
-release; the macOS path installs the same via Homebrew. The two paths
+build-essential, libssl-dev, curl, unzip) plus the pinned Terraform and
+kubectl releases (sha256-verified against the published checksums,
+v1.31.0); the macOS path installs the same via Homebrew. The two paths
 share the same pinned versions and the same sha256 verification against the
-published checksums. You must also have Homebrew (macOS) or a working apt
+published checksums. kubectl is the host-side client — it is for
+accessing the cluster from your machine, not for running inside an image. You must also have Homebrew (macOS) or a working apt
 archive (Linux) and an SSH key at `~/.ssh/id_ed25519`.
 
 Then, as your regular user, verify the host is ready:
@@ -661,6 +664,13 @@ pinned it?", which is what we want to verify in CI.
 
 ## kubectl, from the host
 
+The host-side `kubectl` binary (v1.31.0, sha256-verified by the installer)
+lives on your machine — it is installed by `make install-root` and is not
+the same as the in-VM setup below. Use it from the host against the
+cluster (via the ssh port forward or a kubeconfig the server VM hands
+out — see the server-VM section); the authoritative check stays the SSH
+one.
+
 - `make verify` — over SSH with sudo, on the server VM: current
   `kubectl get nodes -o wide` and `kubectl get nodes -L
   kubernetes.io/hostname`. This is the authoritative "is the cluster real"
@@ -769,7 +779,7 @@ make check DISTRO=debian
 | target | what it does |
 |--------|--------------|
 | `download-base` | fetch + checksum-verify the distro base image (idempotent; also implied by `disks`) |
-| `install-root` | install host toolchain — sudo apt on Linux (interactive password); Homebrew as regular user on macOS |
+| `install-root` | install host toolchain (incl. the pinned kubectl) — sudo apt on Linux (interactive password); Homebrew as regular user on macOS |
 | `preflight` | tool / KVM / SSH key / port / disk-space checks; exits non-zero on hard failure |
 | `vm-bootstrap` | inventory + seed + disks — makes the VMs launchable |
 | `seed` | build per-VM cloud-init seed ISOs (nexus + server + agent) |
