@@ -7,8 +7,9 @@
 # converge (or after the playbook was run by hand).
 #
 # What it sets up (all idempotent):
-#   - /var/lib/rancher/rke2/data and the version dir are made traversable
-#     (0755), so the ${DEFAULT_USER} user can walk the path
+#   - /var/lib/rancher, /var/lib/rancher/rke2, /var/lib/rancher/rke2/data
+#     and the version dir are made traversable (0755), so the ${DEFAULT_USER}
+#     user can walk the path — the parents too, not just the leaves
 #   - the kubectl binary is 0755
 #   - /usr/local/bin/kubectl symlinks to the rke2 kubectl binary
 #   - ~/.kube/config is a fresh snapshot of /etc/rancher/rke2/rke2.yaml
@@ -53,8 +54,10 @@ if [ -z "$ver_dir" ]; then
   exit 1
 fi
 
-# Make the tree traversable and executable for the ${DEFAULT_USER} user.
-sudo chmod 0755 /var/lib/rancher/rke2/data
+# Make the tree traversable and executable for the ${DEFAULT_USER} user —
+# the parent dirs too: /var/lib/rancher and /var/lib/rancher/rke2 are 0750/0750
+# or 0700 by default, and traversal fails before the leaf modes matter.
+sudo chmod 0755 /var/lib/rancher /var/lib/rancher/rke2 /var/lib/rancher/rke2/data
 sudo chmod 0755 "$ver_dir" "$ver_dir/bin"
 sudo chmod 0755 "$ver_dir/bin/kubectl"
 

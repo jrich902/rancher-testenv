@@ -36,7 +36,10 @@
 # Guest-side apt inside the VMs is unchanged in both cases.
 # kubectl is part of the HOST toolchain (installed pinned + checksum-verified);
 # it is the client you run against the cluster from your machine, separate
-# from the in-VM setup (make kubectl-setup).
+# from the in-VM setup (make kubectl-setup). Two setups:
+#   - kubectl-setup  — in-VM: kubectl usable as the guest user on the server VM
+#   - kubectl-host   — host-side: pinned client + the server VM's kubeconfig
+#                     snapshot copied to the host (~/.kube/rancher-testenv)
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -167,6 +170,10 @@ ssh-nexus: ## shell into the nexus VM
 .PHONY: kubectl-setup
 kubectl-setup: ## set up kubectl for the guest user (server VM)
 	bash scripts/setup-kubectl.sh
+
+.PHONY: kubectl-host
+kubectl-host: ## set up kubectl on the host (local machine) — copy the server VM's snapshot
+	bash scripts/setup-kubectl-host.sh
 
 ## ---------- lint & git ----------
 

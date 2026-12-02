@@ -164,7 +164,9 @@ Everything below is driven by the Makefile; the order matters.
    (downloaded **through the Nexus raw proxy**) onto the cluster and
    deploys the registry mirror (**through the Nexus docker proxy** via
    `/etc/rancher/rke2/registries.yaml`). After the playbook,
-   `make kubectl-setup` re-asserts kubectl access.
+   `make kubectl-setup` re-asserts kubectl access; `make kubectl-host`
+   gives your local machine its own kubeconfig snapshot (see the kubectl
+   section below).
 6. **Verify state** — `make check` (serverspec) and `make verify`
    (kubectl node list from the server VM). Then use `make tmux-lab` to
    open the lab tab: ssh panes for the cluster nodes + a live console
@@ -527,7 +529,9 @@ kubectl releases (sha256-verified against the published checksums,
 v1.31.0); the macOS path installs the same via Homebrew. The two paths
 share the same pinned versions and the same sha256 verification against the
 published checksums. kubectl is the host-side client — it is for
-accessing the cluster from your machine, not for running inside an image. You must also have Homebrew (macOS) or a working apt
+accessing the cluster from your machine, not for running inside an image.
+Once installed, `make kubectl-host` copies the server VM's kubeconfig
+snapshot to your machine (see the kubectl section below). You must also have Homebrew (macOS) or a working apt
 archive (Linux) and an SSH key at `~/.ssh/id_ed25519`.
 
 Then, as your regular user, verify the host is ready:
@@ -608,8 +612,8 @@ make tmux-lab CONSOLE_CMD='make converge 2>&1'
 **kubectl access:** kubectl works directly in the server VM for the
 guest user (`ubuntu` on the Ubuntu variant, `debian` on the Debian
 variant). `make converge` chains `scripts/setup-kubectl.sh` (the same script `make kubectl-setup` runs), which makes
-the rke2 tree traversable/executable (`data/` and the version dir are
-`0755`, the `kubectl` binary is `0755`), symlinks `/usr/local/bin/kubectl`
+the rke2 tree traversable/executable (`/var/lib/rancher`, `rke2`, `data/`
+and the version dir are `0755`, the `kubectl` binary is `0755`), symlinks `/usr/local/bin/kubectl`
 to the rke2 kubectl, and writes a kubeconfig snapshot to
 `~/.kube/config` (mode `600`, owned by the guest user). The stig task in the
 rke2-ansible role re-asserts `0750`/`0600` modes on every converge, so
@@ -631,6 +635,10 @@ authoritative check under `sudo`:
 ```bash
 make verify
 ```
+
+To use kubectl from your local machine instead of the server VM (pinned
+host-side client + the server VM's kubeconfig snapshot), see
+"kubectl, from the host" below.
 
 Tear down when done:
 
@@ -664,26 +672,56 @@ pinned it?", which is what we want to verify in CI.
 
 ## kubectl, from the host
 
-The host-side `kubectl` binary (v1.31.0, sha256-verified by the installer)
-lives on your machine — it is installed by `make install-root` and is not
-the same as the in-VM setup below. Use it from the host against the
-cluster (via the ssh port forward or a kubeconfig the server VM hands
-out — see the server-VM section); the authoritative check stays the SSH
-one.
+There are two kubectl setups, and they are deliberately separate.
+
+**In-VM (the server box):** kubectl usable as the guest user inside the
+server VM — the authoritative path. The stig task in the rke2-ansible
+role re-asserts `0750`/`0600` modes on the rke2 tree on every converge,
+so `scripts/setup-kubectl.sh` runs after every converge (and can be
+re-run any time) to make the tree traversable/executable (`/var/lib/rancher`,
+`rke2`, `data/` and the version dir are `0755`, the `kubectl` binary is
+`0755`), symlink `/usr/local/bin/kubectl` to the rke2 binary, and write a
+fresh kubeconfig snapshot to `~/.kube/config` (mode `600`, owned by the
+guest user). The snapshot mirrors the server's `/etc/rancher/rke2/rke2.yaml`;
+if certs rotate after a long-running server restart, re-run
+`make kubectl-setup` to refresh it.
+
+**Host-side (your machine):** a pinned, sha256-verified `kubectl` binary
+(v1.31.0) installed by `make install-root` — it is for *you*, on the host,
+not for anything running without a shell. On top of the binary,
+`make kubectl-host` copies the server VM's kubeconfig snapshot to a
+dedicated host-side file — `~/.kube/rancher-testenv` (mode `600`) — so
+your main `~/.kube/config` (which may hold another cluster, e.g. minikube)
+is never clobbered. That file embeds the CA and client certificates
+(`certificate-authority-data` / `client-certificate-data`), so it carries
+no host-absolute paths and needs no further edits.
+
+The snapshot points the host at the API inside the VM
+(`https://127.0.0.1:6443`), so the host needs a port forward to reach it.
+In one terminal:
+
+```bash
+ssh -N -L 6443:127.0.0.1:6443 -p 10022 debian@127.0.0.1   # distro-derived port/user
+```
+
+then, in another:
+
+```bash
+kubectl --kubeconfig ~/.kube/rancher-testenv get nodes -o wide
+```
+
+The forward must be running for host kubectl to work. `6443` must be free
+on the host (the API binds inside the VM). If kubectl from the host fails
+to connect, re-run `make kubectl-setup` (refresh the server snapshot) and
+then `make kubectl-host` (refresh the host copy).
+
+Two final notes:
 
 - `make verify` — over SSH with sudo, on the server VM: current
   `kubectl get nodes -o wide` and `kubectl get nodes -L
   kubernetes.io/hostname`. This is the authoritative "is the cluster real"
   check — it never goes through kubeconfig snapshots.
-- `make kubectl-setup` — makes kubectl usable as the guest user (the
-  `ubuntu` user on the Ubuntu variant, the `debian` user on the Debian
-  variant) from the server VM. It is idempotent and deliberately bounces off the stig
-  task's re-assertion on every converge: `data/` and the version dir are
-  `0755`, the `kubectl` binary is `0755`, `/usr/local/bin/kubectl`
-  symlinks to the rke2 binary, and `~/.kube/config` is a fresh snapshot of
-  `/etc/rancher/rke2/rke2.yaml`.
-
-The agent VM stays kubectl-less by design — it is a worker, not a master.
+- The agent VM stays kubectl-less by design — it is a worker, not a master.
 
 ---
 
@@ -717,6 +755,7 @@ Every file does one job; nothing is implicit. The layout:
 │   ├── vm-stop.sh                   — graceful stop (cluster first), SIGTERM 60s then SIGKILL
 │   ├── vm-status.sh                 — pidfile + TCP-port state for each VM
 │   ├── setup-kubectl.sh             — kubectl access for the guest user (post-converge)
+│   ├── setup-kubectl-host.sh        — host-side kubeconfig snapshot for your local machine
 │   ├── teardown-vms.sh              — stop + wipe VMs, disks, seeds, logs, inventory (--wipe-base)
 │   └── tmux-lab.sh                  — open a tmux tab with ssh panes + a live console pane
 ├── templates/
@@ -792,6 +831,7 @@ make check DISTRO=debian
 | `vm-teardown-wipe-base` | same + also wipes the downloaded base image |
 | `ssh-server` / `ssh-agent` / `ssh-nexus` | interactive shell in the respective VM |
 | `kubectl-setup` | make kubectl usable by the guest user on the server VM (idempotent) |
+| `kubectl-host` | copy the server VM's kubeconfig snapshot to the host machine (local kubectl client; never clobbers ~/.kube/config) |
 | `lint` | run ansible-lint over the vendored `rke2-ansible/` tree (same check the pre-commit hook enforces) |
 | `pre-commit` | run every pre-commit hook against the whole repo (what the commit hook enforces) |
 | `terraform-validate` | validate the production-shape mock for the selected DISTRO (`terraform init` + `validate` + `fmt -check`; plan dir is `terraform/` for ubuntu, `terraform/debian/` for debian) |
@@ -981,6 +1021,11 @@ and the generated inventory. The base image is kept by default
   `0750`/`0600` modes on the rke2 tree on every converge. Re-run
   `make kubectl-setup` to restore the guest user's access (see "kubectl
   access" above).
+- **Host `kubectl` cannot connect** — the snapshot was copied before a
+  server restart, or the ssh port forward is not running. Refresh the
+  server snapshot (`make kubectl-setup`) and the host copy
+  (`make kubectl-host`), then re-check the port-forward (see the
+  "kubectl, from the host" section).
 - **`kubectl` cannot connect / TLS errors from `~/.kube/config`** — the
   snapshot is stale after a server restart. Re-run `make kubectl-setup`
   to copy the current kubeconfig.
