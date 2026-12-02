@@ -473,7 +473,8 @@ relevant stages:
   installed from repo-local content.
 
 After the playbook completes, `make converge` chains `scripts/setup-kubectl.sh`
-to re-assert kubectl access (see the kubectl section).
+to re-assert kubectl access — and `make kubectl-host` copies the resulting
+server-side kubeconfig snapshot to your machine (see the kubectl section).
 
 ---
 
