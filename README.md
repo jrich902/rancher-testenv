@@ -19,6 +19,18 @@ The base image, guest user, gecos, seed, disks, inventory `ansible_user`,
 SSH user, playbook and Terraform plan all change together under the same
 `make <target> DISTRO=<variant>` invocation — see `scripts/common.sh`.
 
+To make one the persistent default — so you don't have to pass
+`DISTRO=` on every command — copy `.env.example` to `.env` and edit it
+(repository root, gitignored):
+
+```bash
+cp .env.example .env   # then set DISTRO=debian (or ubuntu)
+```
+
+Resolution order everywhere: environment / explicit make command line (wins)
+> `.env` (repo root) > built-in default (`ubuntu`). Every script in this
+lab inherits it, including direct invocation of the scripts.
+
 Everything lives in this repository directory. No cluster state is kept
 elsewhere, and no state persists between teardowns.
 
@@ -532,8 +544,8 @@ make download-base            # fetch + verify the distro base image
 ```
 
 Build the per-VM artifacts (idempotent). For the Debian 12 variant, add
-`DISTRO=debian` — the seed, disks, inventory, base image and SSH/guest
-user all follow it:
+`DISTRO=debian` (or put it in `.env` as the persistent default) — the
+seed, disks, inventory, base image and SSH/guest user all follow it:
 
 ```bash
 make vm-bootstrap               # inventory + seed + disks — makes the VMs launchable
@@ -742,7 +754,10 @@ Run `make` (or `make help`) to list targets. Summary:
 **Distro variants.** Every target takes `DISTRO=ubuntu|debian` (default
 `ubuntu`): the base image, guest user, gecos, seed, disks, inventory
 `ansible_user`, SSH user, vendored playbook and Terraform plan all follow
-it. For the Debian 12 variant, prefix with `DISTRO=debian`:
+it. For a persistent selection, copy `.env.example` to `.env` and set
+`DISTRO=debian` — resolution order is environment/command line > `.env` >
+built-in default (`ubuntu`). To override per invocation, prefix with
+`DISTRO=debian`:
 
 ```bash
 make converge DISTRO=debian
@@ -786,7 +801,7 @@ following as defaults:
 
 | var | default | used for |
 |-----|---------|----------|
-| `DISTRO` | `ubuntu` | distro variant: base image, guest user (`ubuntu`/`debian`), playbook (`site.yml`/`site-debian12.yml`) and Terraform plan (`terraform/`/`terraform/debian/`) — see `scripts/common.sh` |
+| `DISTRO` | resolved via `.env`, env or command line; `ubuntu` if unset | distro variant: base image, guest user (`ubuntu`/`debian`), playbook (`site.yml`/`site-debian12.yml`) and Terraform plan (`terraform/`/`terraform/debian/`) — see `scripts/common.sh` |
 | `NEXUS_SSH_PORT` | `10024` | host port forward to the Nexus VM's sshd |
 | `SERVER_SSH_PORT` / `AGENT_SSH_PORT` | `10022` / `10023` | host port forwards to the cluster VMs |
 | `NEXUS_PORT` | `8081` | HTTP port inside the Nexus VM |
@@ -880,7 +895,7 @@ fix the flagged lines.
 | Calico node-IP override | `templates/addons/rke2-calico-config.yaml` | edit the pin, then `make converge` (manifest re-syncs onto the server) |
 | Registry mirror | `templates/registries.yaml` | edit the endpoint/mirror config, then `make converge` (file re-syncs onto the nodes) |
 | Base image | `scripts/common.sh` (`BASE_URL`) | edit + `make download-base` (checksum-verified), then `make disks` |
-| Distro variant | `scripts/common.sh` (`DISTRO`) | set `DISTRO=debian` on any target — base image, guest user, playbook and plan follow |
+| Distro variant | `scripts/common.sh` (`DISTRO`) | set `DISTRO=debian` on any target — base image, guest user, playbook and plan follow; or put it in `.env` (see below) for a persistent default |
 
 Regenerate the inventory after editing: `make seed disks` is idempotent
 and safe; `make converge` will reconcile the VMs against the new pin.

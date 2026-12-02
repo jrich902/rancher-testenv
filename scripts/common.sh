@@ -16,6 +16,30 @@ export PROJECT_DIR
 # builds the Debian 12 variant and
 #   make <target> DISTRO=ubuntu
 # builds the Ubuntu 24.04 variant (the default).
+#
+# A persistent default can be kept in a `.env` file at the repository root
+# (see .env.example) so the selection does not need to be passed on every
+# command. Resolution order everywhere:
+#   1. environment / explicit make command line (wins)
+#   2. .env (repo root) — sets only keys not already set in the environment
+#   3. built-in default (ubuntu)
+# The .env loader runs before this block so every script inherits it.
+if [ -f "$PROJECT_DIR/.env" ]; then
+  while IFS='=' read -r key value || [ -n "$key" ]; do
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [[ -z "$key" || "$key" == \#* ]] && continue
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    [[ -z "$value" ]] && continue
+    value="${value#\"}"; value="${value%\"}"
+    value="${value#\'}"; value="${value%\'}"
+    if [[ -z "${!key+x}" ]]; then
+      printf -v "$key" '%s' "$value"
+      export "$key"
+    fi
+  done < "$PROJECT_DIR/.env"
+fi
 DISTRO="${DISTRO:-ubuntu}"
 case "$DISTRO" in
   ubuntu)

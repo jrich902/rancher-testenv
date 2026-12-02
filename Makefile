@@ -9,7 +9,10 @@
 #   make vm-bootstrap DISTRO=debian
 #   make vm-start DISTRO=debian
 #   make converge DISTRO=debian
-# (see scripts/common.sh for the exact constants)
+# (see scripts/common.sh for the exact constants). To make one the
+# persistent default without passing it on every command, put it in a
+# .env file at the repository root (see .env.example); an explicit
+# DISTRO= on the command line or environment still wins over .env.
 #
 # Requires the host toolchain install first:
 #   make install-root      # Linux: sudo, interactive password; macOS: regular user
@@ -41,8 +44,20 @@ HOST_OS := $(shell bash -c '. scripts/common.sh && printf $$HOST_OS')
 # Distro selection. scripts/common.sh resolves the per-distro constants
 # (base image, guest user, gecos) from this; the Makefile mirrors the
 # selection for its own needs (guest user in ssh targets, playbook and
-# Terraform plan selection). Keep the two in sync.
-DISTRO ?= ubuntu
+# Terraform plan selection). Resolution order (same as common.sh):
+#   1. environment / explicit make command line (wins)
+#   2. .env (repository root — see .env.example)
+#   3. built-in default (ubuntu)
+# A persistent default can be kept in a repository-root .env (e.g.
+# DISTRO=debian) so it does not need to be passed on every command.
+# Only resolve when nothing supplied the value: an explicit make command
+# line or the environment wins, and the .env defaults file only applies
+# otherwise. Overrides (env / command line) must also win over a stale
+# .env, which is why the shell-out runs only once, at the single point
+# where nothing is defined.
+ifeq ($(origin DISTRO),undefined)
+DISTRO := $(shell bash -c '. scripts/common.sh && printf "%s" $$DISTRO')
+endif
 export DISTRO
 
 # Guest user for the selected distro (kept in sync with scripts/common.sh).
@@ -68,7 +83,7 @@ help: ## list targets
 	@printf '\n\033[1mTargets:\033[0m\n'
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@printf '\nUse: make <target>   (e.g. make vm-start)\n'
-	@printf '\nDistro variant:  make <target> DISTRO=ubuntu|debian   (default: ubuntu)\n'
+	@printf '\nDistro variant:  make <target> DISTRO=ubuntu|debian   (default: ubuntu; set a persistent default in .env)\n'
 	@printf '  Ubuntu 24.04 (default): base image ubuntu-24.04-server-cloudimg-amd64.img, guest user "ubuntu"\n'
 	@printf '  Debian 12:            base image debian-12-generic-amd64.qcow2, guest user "debian"\n'
 	@printf '\nHost OS:         host toolchain detected by scripts/common.sh (HOST_OS env override,\n'
